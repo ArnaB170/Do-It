@@ -4,6 +4,7 @@
  */
 import type { Emitter } from "./schema";
 import { lerp } from "./math";
+import { LIMITS } from "./limits";
 
 interface Particle {
   x: number; y: number; vx: number; vy: number;
@@ -15,7 +16,7 @@ interface Particle {
 
 interface Continuous { rate: number; area: [number, number, number, number]; acc: number }
 
-const MAX_PARTICLES = 900;
+const MAX_PARTICLES = LIMITS.particlesOnScreen;
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 
 export class ParticleSystem {
@@ -34,6 +35,8 @@ export class ParticleSystem {
     private vb: [number, number],
     private emitters: Map<string, Emitter>,
     private resolveColor: (c: string) => string,
+    /** Current surface y of a fill layer (for `confine`), or null if unknown. */
+    private surfaceY: (fillId: string) => number | null = () => null,
   ) {
     this.ctx = canvas.getContext("2d");
     this.resize();
@@ -55,7 +58,7 @@ export class ParticleSystem {
   burst(id: string, x: number, y: number, count?: number) {
     const em = this.emitters.get(id);
     if (!em || !this.alive) return;
-    const n = count ?? (Array.isArray(em.count) ? Math.round(rnd(em.count[0], em.count[1])) : em.count);
+    const n = Math.min(LIMITS.particlesPerBurst, count ?? (Array.isArray(em.count) ? Math.round(rnd(em.count[0], em.count[1])) : em.count));
     const shared = em.colorMode === "perBurst" ? this.pickColor(em) : undefined;
     for (let i = 0; i < n && this.parts.length < MAX_PARTICLES; i++) this.spawn(em, x, y, shared);
     this.start();
@@ -104,19 +107,32 @@ export class ParticleSystem {
     for (const [id, c] of this.continuous) {
       const em = this.emitters.get(id);
       if (!em) continue;
-      c.acc += c.rate * dt;
+      c.acc = Math.min(c.acc + Math.min(c.rate, LIMITS.continuousRate) * dt, 10);
+      let top = c.area[1];
+      const bottom = c.area[1] + c.area[3];
+      if (em.confine) {
+        const sy = this.surfaceY(em.confine.fill);
+        if (sy !== null) top = Math.max(top, sy + em.confine.margin + 2);
+      }
+      if (top >= bottom) { c.acc = 0; continue; }
       while (c.acc >= 1 && this.parts.length < MAX_PARTICLES) {
         c.acc -= 1;
-        this.spawn(em, c.area[0] + Math.random() * c.area[2], c.area[1] + Math.random() * c.area[3]);
+        this.spawn(em, c.area[0] + Math.random() * c.area[2], top + Math.random() * (bottom - top));
       }
     }
 
     const next: Particle[] = [];
     const deaths: Particle[] = [];
+    const surfaces = new Map<string, number | null>();
+    const surface = (id: string) => {
+      if (!surfaces.has(id)) surfaces.set(id, this.surfaceY(id));
+      return surfaces.get(id)!;
+    };
     for (const p of this.parts) {
       const em = p.em;
       p.age += dt;
-      if (p.age >= p.life) { if (em.onDeath) deaths.push(p); continue; }
+      const sy = em.confine ? surface(em.confine.fill) : null;
+      if (p.age >= p.life || (sy !== null && p.y < sy + em.confine!.margin)) { if (em.onDeath) deaths.push(p); continue; }
       const k = Math.pow(em.drag, dt);
       p.vx *= k;
       p.vy = p.vy * k + em.gravity * dt;

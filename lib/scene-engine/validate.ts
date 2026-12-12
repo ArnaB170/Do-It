@@ -5,9 +5,9 @@
  *  - Unusable (bad meta etc) → FALLBACK_THEME.
  */
 import { z } from "zod";
-import { Defs, Effect, Finale, GradientDef, FilterDef, Layer, Meta, Milestone, ThemeConfig, type SvgNode } from "./schema";
+import { Defs, Effect, Finale, GradientDef, FilterDef, Layer, Meta, Milestone, ThemeConfig } from "./schema";
 import { FALLBACK_THEME } from "./fallback";
-import { checkExpr } from "./expr";
+import { LIMITS, TRUNCATABLE_TEXT } from "./limits";
 
 export interface ValidationResult {
   config: ThemeConfig;
@@ -56,7 +56,12 @@ export function validateTheme(input: unknown): ValidationResult {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
     return { config: fallbackTheme(), issues: ["config is not an object; using fallback theme"], usedFallback: true };
   }
-  const raw = normalize(input as Record<string, unknown>);
+  let raw: Record<string, unknown>;
+  try {
+    raw = clampOversized(pruneDepth(normalize(JSON.parse(JSON.stringify(input)) as Record<string, unknown>), issues), issues);
+  } catch {
+    return { config: fallbackTheme(), issues: ["config is not plain JSON; using fallback theme"], usedFallback: true };
+  }
   let config: ThemeConfig;
 
   const full = ThemeConfig.safeParse(raw);
@@ -111,41 +116,36 @@ function crossCheck(c: ThemeConfig, issues: string[]): ThemeConfig {
       l.emitter.onDeath = undefined;
     }
   }
+  for (const l of layers) {
+    if (l.kind !== "particles" || !l.emitter.confine) continue;
+    const f = layers.find((x) => x.id === l.emitter.confine!.fill);
+    if (!f || f.kind !== "fill" || f.direction !== "up" || f.mode === "glow") {
+      issues.push(`layers.${l.id}.emitter.confine: "${l.emitter.confine.fill}" is not an upward fill layer — confine removed`);
+      l.emitter.confine = undefined;
+    }
+  }
+  // onDeath chains must not loop (A → B → A would respawn forever)
+  const byId = new Map(layers.filter((l) => l.kind === "particles").map((l) => [l.id, l]));
+  for (const l of byId.values()) {
+    if (l.kind !== "particles") continue;
+    const seenChain = new Set([l.id]);
+    let cur = l.emitter.onDeath;
+    while (cur) {
+      if (seenChain.has(cur)) {
+        issues.push(`layers.${l.id}.emitter.onDeath: chain loops back to "${cur}" — onDeath removed`);
+        l.emitter.onDeath = undefined;
+        break;
+      }
+      seenChain.add(cur);
+      const next = byId.get(cur);
+      cur = next && next.kind === "particles" ? next.emitter.onDeath : undefined;
+    }
+  }
   const fx = (list: z.infer<typeof Effect>[], label: string) =>
     list.filter((e) => {
       if (e.type === "particles" && !emitters.has(e.emitter)) { issues.push(`${label}: unknown emitter "${e.emitter}" — effect dropped`); return false; }
       return true;
     });
-
-  // Expression syntax report (does not drop anything; bad expressions evaluate to 0)
-  const exprIssues = new Set<string>();
-  const checkStr = (s: unknown, where: string, braces: boolean) => {
-    if (typeof s !== "string") return;
-    const parts = braces ? Array.from(s.matchAll(/\{([^{}]+)\}/g), (m) => m[1]) : /^-?\d+(\.\d+)?$/.test(s.trim()) ? [] : [s];
-    for (const p of parts) {
-      const err = checkExpr(p);
-      if (err && exprIssues.size < 12) exprIssues.add(`${where}: expression "${p}" — ${err}`);
-    }
-  };
-  const walk = (nodes: SvgNode[] | undefined, where: string) => {
-    nodes?.forEach((n, i) => {
-      const w = `${where}[${i}]`;
-      for (const [k, v] of Object.entries(n)) {
-        if (k === "d" || k === "points" || k === "fill" || k === "stroke") checkStr(v, `${w}.${k}`, true);
-        else if (k === "if" || ["x", "y", "w", "h", "rx", "ry", "r", "cx", "cy", "x1", "y1", "x2", "y2", "strokeWidth", "opacity"].includes(k)) checkStr(v, `${w}.${k}`, false);
-      }
-      if (n.type === "group") walk(n.children, `${w}.children`);
-    });
-  };
-  for (const l of layers) {
-    if ("nodes" in l) walk(l.nodes as SvgNode[], `layers.${l.id}.nodes`);
-    if (l.kind === "perStepElement") {
-      walk(l.element.nodes, `layers.${l.id}.element.nodes`);
-      walk(l.element.cells?.on, `layers.${l.id}.element.cells.on`);
-      walk(l.element.cells?.off, `layers.${l.id}.element.cells.off`);
-    }
-  }
-  issues.push(...exprIssues);
 
   return {
     ...c,
@@ -155,4 +155,85 @@ function crossCheck(c: ThemeConfig, issues: string[]): ThemeConfig {
     milestones: c.milestones.map((m, i) => ({ ...m, effects: fx(m.effects, `milestones[${i}]`) })),
     finale: { ...c.finale, effects: fx(c.finale.effects, "finale.effects") },
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Resource limits: clamp instead of reject                            */
+/* ------------------------------------------------------------------ */
+
+const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+const pathStr = (path: PropertyKey[]) => path.map((p) => (typeof p === "number" ? `[${p}]` : `.${String(p)}`)).join("").replace(/^\./, "");
+
+function getParent(root: unknown, path: PropertyKey[]): [Record<string | number, unknown>, string | number] | null {
+  let cur = root as Record<string | number, unknown>;
+  for (let i = 0; i < path.length - 1; i++) {
+    const k = path[i];
+    if (typeof k === "symbol" || UNSAFE_KEYS.has(String(k))) return null;
+    const next = cur?.[k as string | number];
+    if (!next || typeof next !== "object") return null;
+    cur = next as Record<string | number, unknown>;
+  }
+  const last = path[path.length - 1];
+  if (last === undefined || typeof last === "symbol" || UNSAFE_KEYS.has(String(last))) return null;
+  return [cur, last as string | number];
+}
+
+/**
+ * Oversized numbers are clamped to their maximum and oversized lists truncated, each with a
+ * warning. Plain-text fields (name, description) are truncated. Code-like strings (expressions,
+ * path data, paints) are NOT truncated — a cut-off path or expression would be malformed — so
+ * they remain validation errors and their layer is dropped.
+ */
+function clampOversized(data: Record<string, unknown>, issues: string[]): Record<string, unknown> {
+  for (let pass = 0; pass < 8; pass++) {
+    const r = ThemeConfig.safeParse(data);
+    if (r.success) break;
+    let changed = false;
+    for (const is of r.error.issues) {
+      if (is.code !== "too_big" || is.inclusive === false) continue;
+      const max = Number(is.maximum);
+      const ref = getParent(data, is.path);
+      if (!ref) continue;
+      const [parent, key] = ref;
+      const cur = parent[key];
+      const where = pathStr(is.path);
+      if ((is.origin === "number" || is.origin === "int") && typeof cur === "number") {
+        parent[key] = max;
+        issues.push(`${where}: ${cur} exceeds the limit, clamped to ${max}`);
+        changed = true;
+      } else if (is.origin === "array" && Array.isArray(cur)) {
+        parent[key] = cur.slice(0, max);
+        issues.push(`${where}: ${cur.length} items exceeds the limit, truncated to ${max}`);
+        changed = true;
+      } else if (is.origin === "string" && typeof cur === "string" && TRUNCATABLE_TEXT.has(String(key))) {
+        parent[key] = cur.slice(0, max);
+        issues.push(`${where}: text longer than ${max} characters, truncated`);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return data;
+}
+
+/** Groups nested deeper than LIMITS.nodeDepth lose their children (with a warning). */
+function pruneDepth(data: Record<string, unknown>, issues: string[]): Record<string, unknown> {
+  let reported = false;
+  const walk = (v: unknown, depth: number) => {
+    if (Array.isArray(v)) { v.forEach((x) => walk(x, depth)); return; }
+    if (!v || typeof v !== "object") return;
+    const o = v as Record<string, unknown>;
+    if (o.type === "group" && Array.isArray(o.children)) {
+      if (depth >= LIMITS.nodeDepth) {
+        o.children = [];
+        if (!reported) { issues.push(`nodes nested deeper than ${LIMITS.nodeDepth} levels were removed`); reported = true; }
+        return;
+      }
+      walk(o.children, depth + 1);
+      return;
+    }
+    for (const [k, x] of Object.entries(o)) if (!UNSAFE_KEYS.has(k)) walk(x, depth);
+  };
+  walk(data, 0);
+  return data;
 }

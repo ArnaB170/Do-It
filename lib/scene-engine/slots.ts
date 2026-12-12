@@ -1,6 +1,7 @@
 /** Builds the slots (placed per-step elements) for every perStepElement layer. */
 import type { PerStepElementLayer, ThemeConfig } from "./schema";
 import { assignSteps, type StepInfo } from "./derive";
+import { toPlainText } from "./render";
 import { computeLayout } from "./layouts";
 import { computeCells, type Cell } from "./cells";
 import { applySlotTransform, clamp, hashStr, rand, type Pt, type SlotTransform } from "./math";
@@ -25,7 +26,7 @@ export interface SlotLayer {
   slots: SlotInfo[];
 }
 
-export function buildSlotLayers(theme: ThemeConfig, steps: Pick<StepInfo, "id" | "label">[]): Map<string, SlotLayer> {
+export function buildSlotLayers(theme: ThemeConfig, steps: (Pick<StepInfo, "id" | "label"> & { weight?: number })[]): Map<string, SlotLayer> {
   const out = new Map<string, SlotLayer>();
   const seed = theme.meta.seed;
   for (const layer of theme.layers) {
@@ -33,7 +34,9 @@ export function buildSlotLayers(theme: ThemeConfig, steps: Pick<StepInfo, "id" |
     const lh = hashStr(layer.id);
     const n = clamp(steps.length, layer.count.min, Math.max(layer.count.min, layer.count.max));
     const assign = assignSteps(steps.length, n, layer.distribute);
-    const placed = computeLayout(layer.layout, n, seed, lh);
+    const w = (i: number) => { const x = steps[i].weight; return typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 1; };
+    const slotWeights = assign.map((idx) => idx.reduce((a, i) => a + w(i), 0));
+    const placed = computeLayout(layer.layout, n, seed, lh, slotWeights);
     const slots: SlotInfo[] = placed.map((p, j) => {
       const idx = assign[j];
       const own = idx.map((i) => steps[i]);
@@ -48,7 +51,7 @@ export function buildSlotLayers(theme: ThemeConfig, steps: Pick<StepInfo, "id" |
         transform: p.transform,
         vars,
         stepIds: own.map((s) => s.id),
-        labels: own.map((s) => s.label),
+        labels: own.map((s) => toPlainText(s.label) || "Untitled step"),
         filler: own.length === 0,
         emit: applySlotTransform(p.transform, num(el.emitPoint[0], vars), num(el.emitPoint[1], vars)),
         pivot: [num(el.pivot[0], vars), num(el.pivot[1], vars)],

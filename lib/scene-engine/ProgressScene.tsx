@@ -7,7 +7,8 @@ import type { Layer, ThemeConfig } from "./schema";
 import { derive, type Deadline, type Derived, type SlotRuntimeState, type Step } from "./derive";
 import { validateTheme, fallbackTheme, type ValidationResult } from "./validate";
 import { buildSlotLayers, type SlotInfo, type SlotLayer } from "./slots";
-import { renderDefs, renderNodes, enterAttr, resolvePaint, staticTransform, HIDDEN, fmtN, type RenderCtx } from "./render";
+import { renderDefs, renderNodes, enterAttr, resolvePaint, staticTransform, toPlainText, newBudget, HIDDEN, fmtN, type RenderCtx } from "./render";
+import { LIMITS } from "./limits";
 import { SceneRuntime } from "./runtime";
 import { makeSampler, type Pt } from "./math";
 import styles from "./ProgressScene.module.css";
@@ -102,7 +103,7 @@ function SceneInner({ config, steps, deadline, now, className, label, onValidati
   useEffect(() => setMounted(true), []);
 
   const themeKey = useMemo(() => `t${Math.random().toString(36).slice(2, 8)}`, [theme]);
-  const structureKey = steps.map((s) => `${s.id}\u0001${s.label}`).join("\u0002");
+  const structureKey = steps.map((s) => `${s.id}\u0001${s.label}\u0001${s.weight ?? 1}`).join("\u0002");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const slotLayers = useMemo(() => buildSlotLayers(theme, steps), [theme, structureKey]);
   const ghosts = useGhosts(slotLayers);
@@ -165,7 +166,8 @@ function SceneInner({ config, steps, deadline, now, className, label, onValidati
   /* Render ----------------------------------------------------------- */
   const [vw, vh] = theme.meta.viewBox;
   const pct = Math.round(derived.progress * 100);
-  const ctxBase: RenderCtx = { prefix, palette: theme.meta.palette, vars: { vw, vh }, seed: theme.meta.seed };
+  const ctxBase: RenderCtx = { prefix, palette: theme.meta.palette, vars: { vw, vh }, seed: theme.meta.seed, budget: newBudget(), depth: 0 };
+  const name = toPlainText(label ?? theme.meta.name, LIMITS.themeName + 20);
   const bg = resolvePaint(theme.meta.background, theme.meta.palette, prefix, {});
 
   return (
@@ -174,7 +176,7 @@ function SceneInner({ config, steps, deadline, now, className, label, onValidati
       className={[styles.scene, className].filter(Boolean).join(" ")}
       style={{ aspectRatio: `${vw} / ${vh}`, background: bg && !bg.startsWith("url(") ? bg : undefined }}
       role="group"
-      aria-label={label ?? `${theme.meta.name} progress scene`}
+      aria-label={`${name} progress scene`}
     >
       <div
         className={styles.srOnly}
@@ -183,7 +185,7 @@ function SceneInner({ config, steps, deadline, now, className, label, onValidati
         aria-valuemax={100}
         aria-valuenow={pct}
         aria-valuetext={`${derived.doneCount} of ${derived.total} steps complete (${pct}%)`}
-        aria-label={label ?? `${theme.meta.name} progress`}
+        aria-label={`${name} progress`}
       />
       {mounted && (
         <svg
@@ -224,8 +226,9 @@ type HideTip = (key?: string) => void;
 
 function wrapLayer(layer: Layer, ctx: RenderCtx, body: ReactNode, extra?: Record<string, unknown>) {
   const opacity = "opacity" in layer && layer.opacity !== undefined ? layer.opacity : undefined;
+  // Only per-step elements are interactive; decorative layers drawn above them must not swallow hover/tap.
   const g = (
-    <g key={layer.id} data-layer={layer.id} opacity={opacity} {...extra}>
+    <g key={layer.id} data-layer={layer.id} opacity={opacity} pointerEvents={layer.kind === "perStepElement" ? undefined : "none"} {...extra}>
       {body}
     </g>
   );
@@ -280,21 +283,39 @@ function renderLayer(layer: Layer, ctx: RenderCtx, slotLayer: SlotLayer | undefi
       if (layer.mode === "glow") {
         inner = <g data-fill-glow={layer.id} style={HIDDEN}>{layer.nodes.length ? renderNodes(layer.nodes, ctx, layer.id) : <rect x={x} y={y} width={w} height={h} fill={paint} />}</g>;
       } else {
-        let shape: ReactNode;
         const vertical = layer.direction === "up" || layer.direction === "down";
-        if (layer.mode === "liquid" && layer.direction === "up" && layer.wave) {
+        const wavy = layer.mode === "liquid" && layer.direction === "up" && !!layer.wave;
+        let d: string;
+        if (wavy && layer.wave) {
           const { amplitude: A, wavelength: L } = layer.wave;
           const x0 = x - w * 0.3 - L, x1 = x + w * 1.3 + L * 2;
           const top = y - A * 2;
-          let d = `M${fmtN(x0)} ${fmtN(top)}`;
+          d = `M${fmtN(x0)} ${fmtN(top)}`;
           for (let xx = x0; xx < x1; xx += L) d += ` q${L / 4} ${-A} ${L / 2} 0 t${L / 2} 0`;
           d += ` V${fmtN(y + h * 1.4)} H${fmtN(x0)} Z`;
-          shape = <g data-fill-wave={layer.id}><path d={d} fill={paint} /></g>;
         } else {
-          shape = vertical
-            ? <rect x={x - w * 0.3} y={layer.direction === "up" ? y : y - h * 0.4} width={w * 1.6} height={h * 1.4} fill={paint} />
-            : <rect x={layer.direction === "right" ? x : x - w * 0.4} y={y - h * 0.3} width={w * 1.4} height={h * 1.6} fill={paint} />;
+          const [rx, ry, rw, rh] = vertical
+            ? [x - w * 0.3, layer.direction === "up" ? y : y - h * 0.4, w * 1.6, h * 1.4]
+            : [layer.direction === "right" ? x : x - w * 0.4, y - h * 0.3, w * 1.4, h * 1.6];
+          d = `M${fmtN(rx)} ${fmtN(ry)} h${fmtN(rw)} v${fmtN(rh)} h${fmtN(-rw)} Z`;
         }
+        const tints = layer.tints.map((t, i) => {
+          const p = (
+            <path
+              key={`t${i}`}
+              d={d}
+              fill={resolvePaint(t.paint, ctx.palette, ctx.prefix, {})}
+              stroke={t.stroke ? resolvePaint(t.stroke, ctx.palette, ctx.prefix, {}) : undefined}
+              strokeWidth={t.strokeWidth}
+              opacity={t.opacity < 1 ? t.opacity : undefined}
+            />
+          );
+          return t.visibleWhen === undefined ? p : (
+            <g key={`t${i}`} data-when={JSON.stringify(t.visibleWhen)} data-enter={enterAttr(t.enter, ctx.vars)} style={HIDDEN}>{p}</g>
+          );
+        });
+        const body = <><path d={d} fill={paint} />{tints}</>;
+        const shape: ReactNode = wavy ? <g data-fill-wave={layer.id}>{body}</g> : body;
         inner = (
           <g data-fill-slosh={layer.id} data-ox={x + w / 2} data-oy={y + h}>
             <g data-fill-level={layer.id}>{shape}</g>

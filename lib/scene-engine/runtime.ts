@@ -54,8 +54,12 @@ export class SceneRuntime {
   private vis = new WeakMap<Element, boolean>();
   private wrapTargets = new WeakMap<Element, string>();
   private bindValues = new WeakMap<Element, Map<string, string | number>>();
-  private idleDone = new WeakMap<Element, Set<string>>();
-  private idleKill = new Map<Element, (() => void)[]>();
+  /** idle layer id → running motions per element (each entry stops it). */
+  private idleRuns = new Map<string, Map<Element, () => void>>();
+  /** Damped springs that rotate fills with `slosh` (level changes, pointer, tilt). */
+  private springs = new Map<string, { angle: number; vel: number; target: number; layer: FillLayer }>();
+  private springOn = false;
+  private cleanup: (() => void)[] = [];
   private exiting = new WeakSet<Element>();
   private waves = new WeakSet<Element>();
   private glowInit = new WeakSet<Element>();
@@ -68,6 +72,7 @@ export class SceneRuntime {
   private glowTags: string[];
   private particles: ParticleSystem | null = null;
   private prev: RuntimeInput | null = null;
+  private cur: Derived | null = null;
   private first = true;
   private alive = true;
 
@@ -83,23 +88,128 @@ export class SceneRuntime {
       if (l.kind === "timeReactive") this.bindings.set(l.id, l.bindings);
     }
     const all = [...theme.onStepComplete, ...theme.onStepUndo, ...theme.finale.effects, ...theme.milestones.flatMap((m) => m.effects)];
-    this.glowTags = Array.from(new Set(all.filter((e) => e.type === "glow").map((e) => (e as Extract<Effect, { type: "glow" }>).tag)));
+    // Nodes flashed by glow effects start invisible: the effect's `tag`, or its `target` when that is a tag.
+    this.glowTags = Array.from(
+      new Set(
+        all
+          .filter((e): e is Extract<Effect, { type: "glow" }> => e.type === "glow")
+          .flatMap((e) => (e.target === "element" || e.target === "scene" ? [e.tag] : [e.target])),
+      ),
+    );
     if (canvas) {
       const emitters = new Map(theme.layers.filter((l): l is ParticlesLayer => l.kind === "particles").map((l) => [l.id, l.emitter]));
-      this.particles = new ParticleSystem(canvas, theme.meta.viewBox, emitters, (c) => {
-        const p = resolvePaint(c, theme.meta.palette, prefix, {});
-        return !p || p === "none" || p.startsWith("url(") ? theme.meta.palette[0] : p;
-      });
+      this.particles = new ParticleSystem(
+        canvas,
+        theme.meta.viewBox,
+        emitters,
+        (c) => {
+          const p = resolvePaint(c, theme.meta.palette, prefix, {});
+          return !p || p === "none" || p.startsWith("url(") ? theme.meta.palette[0] : p;
+        },
+        (fillId) => this.surfaceY(fillId),
+      );
     }
+    for (const l of theme.layers) if (l.kind === "fill" && l.slosh) this.springs.set(l.id, { angle: 0, vel: 0, target: 0, layer: l });
+    if (Array.from(this.springs.values()).some((sp) => sp.layer.slosh?.interactive)) this.listenForMotion();
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Fill springs: level changes, pointer movement and device tilt     */
+  /* ---------------------------------------------------------------- */
+
+  private springParams(l: FillLayer) {
+    const dur = l.slosh?.duration ?? 1.4;
+    const w = (4 * Math.PI) / dur;
+    return { k: w * w, c: 2 * 0.18 * w, w, max: l.slosh?.angle ?? 4 };
+  }
+
+  private kick(id: string, strength: number) {
+    const sp = this.springs.get(id);
+    if (!sp || this.reduced) return;
+    const { w, max } = this.springParams(sp.layer);
+    sp.vel += clamp(strength, -1, 1) * max * w * 0.9;
+    this.startSprings();
+  }
+
+  private startSprings() {
+    if (this.springOn || !this.alive) return;
+    this.springOn = true;
+    gsap.ticker.add(this.springTick);
+  }
+
+  private springTick = (_t: number, deltaMs: number) => {
+    const dt = Math.min(0.05, deltaMs / 1000);
+    let busy = false;
+    for (const [id, sp] of this.springs) {
+      const { k, c, max } = this.springParams(sp.layer);
+      sp.vel += (-k * (sp.angle - sp.target) - c * sp.vel) * dt;
+      sp.angle = clamp(sp.angle + sp.vel * dt, -max * 1.6, max * 1.6);
+      const el = this.root.querySelector(`[data-fill-slosh="${id}"]`);
+      if (el) { const s = this.st(el); s.rotate = sp.angle; this.apply(el, s); }
+      if (Math.abs(sp.angle - sp.target) > 0.01 || Math.abs(sp.vel) > 0.01) busy = true;
+    }
+    if (!busy || !this.alive) { gsap.ticker.remove(this.springTick); this.springOn = false; }
+  };
+
+  private listenForMotion() {
+    const box = this.root.parentElement;
+    if (!box || typeof window === "undefined") return;
+    let lastX = 0, lastT = 0;
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      const now = performance.now();
+      const dt = (now - lastT) / 1000;
+      if (lastT && dt > 0 && dt < 0.2) {
+        const v = (e.clientX - lastX) / Math.max(1, box.clientWidth) / dt; // scene widths per second
+        if (Math.abs(v) > 0.05) for (const [id, sp] of this.springs) if (sp.layer.slosh?.interactive) this.kick(id, -v * 0.08);
+      }
+      lastX = e.clientX; lastT = now;
+    };
+    box.addEventListener("pointermove", onMove);
+    this.cleanup.push(() => box.removeEventListener("pointermove", onMove));
+
+    const onTilt = (e: DeviceOrientationEvent) => {
+      if (e.gamma === null || this.reduced) return;
+      for (const sp of this.springs.values()) {
+        if (!sp.layer.slosh?.interactive) continue;
+        sp.target = clamp(-e.gamma / 30, -1, 1) * (sp.layer.slosh.angle ?? 4);
+      }
+      this.startSprings();
+    };
+    const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+    if (!DOE) return;
+    const attach = () => {
+      window.addEventListener("deviceorientation", onTilt);
+      this.cleanup.push(() => window.removeEventListener("deviceorientation", onTilt));
+    };
+    if (typeof DOE.requestPermission === "function") {
+      // iOS: permission can only be asked from a user gesture. Ask once, on the first tap on the scene.
+      const ask = () => {
+        box.removeEventListener("pointerdown", ask);
+        DOE.requestPermission!().then((r) => { if (r === "granted" && this.alive) attach(); }).catch(() => {});
+      };
+      box.addEventListener("pointerdown", ask);
+      this.cleanup.push(() => box.removeEventListener("pointerdown", ask));
+    } else attach();
+  }
+
+  /** Current surface y (scene units) of an upward fill, for confined particles. */
+  private surfaceY(fillId: string): number | null {
+    const layer = this.layersById.get(fillId);
+    if (!layer || layer.kind !== "fill" || layer.direction !== "up") return null;
+    const el = this.root.querySelector(`[data-fill-level="${fillId}"]`);
+    if (!el) return null;
+    const s = this.states.get(el);
+    const A = layer.mode === "liquid" && layer.wave ? layer.wave.amplitude : 0;
+    return layer.bounds[1] - A + (s ? s.y : layer.bounds[3]);
   }
 
   setReduced(r: boolean) {
     if (r === this.reduced) return;
     this.reduced = r;
     // Restart idle motion under the new preference
-    for (const kills of this.idleKill.values()) kills.forEach((k) => k());
-    this.idleKill.clear();
-    this.idleDone = new WeakMap();
+    for (const runs of this.idleRuns.values()) for (const stop of runs.values()) stop();
+    this.idleRuns.clear();
     if (r) this.particles?.clear();
     if (this.prev) this.syncIdle();
   }
@@ -108,6 +218,7 @@ export class SceneRuntime {
 
   sync(input: RuntimeInput) {
     if (!this.alive) return;
+    this.cur = input.derived;
     this.prune();
     this.syncWrappers();
     this.syncGlowInit();
@@ -124,8 +235,10 @@ export class SceneRuntime {
 
   destroy() {
     this.alive = false;
-    for (const kills of this.idleKill.values()) kills.forEach((k) => k());
-    this.idleKill.clear();
+    this.idleRuns.clear();
+    if (this.springOn) gsap.ticker.remove(this.springTick);
+    this.cleanup.forEach((f) => f());
+    this.cleanup = [];
     for (const [el, s] of this.states) { gsap.killTweensOf(s); gsap.killTweensOf(el); }
     this.states.clear();
     this.delayed.forEach((d) => d.kill());
@@ -190,14 +303,17 @@ export class SceneRuntime {
         gsap.killTweensOf(s);
         gsap.killTweensOf(el);
         this.states.delete(el);
-        this.idleKill.get(el)?.forEach((k) => k());
-        this.idleKill.delete(el);
+        for (const runs of this.idleRuns.values()) runs.delete(el);
       }
     }
   }
 
   private q<T extends Element = SVGGElement>(sel: string): T[] {
-    return Array.from(this.root.querySelectorAll<T>(sel));
+    try {
+      return Array.from(this.root.querySelectorAll<T>(sel));
+    } catch {
+      return []; // selectors are built from validated tags; never let a bad one throw
+    }
   }
 
   /* ---------------------------------------------------------------- */
@@ -387,11 +503,12 @@ export class SceneRuntime {
           continue;
         }
         const s = this.st(el);
-        if (b.prop === "rotate" || b.prop === "scale") this.origin(el, s);
+        if (b.prop === "rotate" || b.prop === "scale" || b.prop === "scaleX" || b.prop === "scaleY") this.origin(el, s);
         const num = typeof v === "number" ? v : parseFloat(v);
         if (!Number.isFinite(num)) continue;
-        if (dur === 0) { gsap.killTweensOf(s, b.prop); s[b.prop] = num; this.apply(el, s); }
-        else gsap.to(s, { [b.prop]: num, duration: dur, ease: "power2.out", overwrite: "auto", onUpdate: this.bound(el, s) });
+        const key = b.prop === "scaleX" ? "sx" : b.prop === "scaleY" ? "sy" : b.prop;
+        if (dur === 0) { gsap.killTweensOf(s, key); s[key] = num; this.apply(el, s); }
+        else gsap.to(s, { [key]: num, duration: dur, ease: "power2.out", overwrite: "auto", onUpdate: this.bound(el, s) });
       }
     }
   }
@@ -420,7 +537,7 @@ export class SceneRuntime {
       if (!p) { p = { t: target }; this.followT.set(el, p); place(); continue; }
       if (Math.abs(p.t - target) < 1e-6) continue;
       if (this.reduced || layer.duration === 0) { p.t = target; place(); }
-      else gsap.to(p, { t: target, duration: layer.duration, ease: "power2.inOut", overwrite: "auto", onUpdate: place });
+      else gsap.to(p, { t: target, duration: layer.duration, ease: layer.ease ? EASES[layer.ease] : "power2.inOut", overwrite: "auto", onUpdate: place });
     }
   }
 
@@ -450,16 +567,7 @@ export class SceneRuntime {
       if (prev === undefined || this.reduced) { Object.assign(s, target); this.apply(el, s); }
       else {
         gsap.to(s, { ...target, duration: layer.duration, ease: "power3.out", overwrite: "auto", onUpdate: this.bound(el, s) });
-        if (layer.slosh) {
-          const sl = this.root.querySelector(`[data-fill-slosh="${layer.id}"]`);
-          if (sl) {
-            const ss = this.st(sl);
-            const a = layer.slosh.angle * (level > prev ? 1 : -1);
-            gsap.timeline({ onUpdate: this.bound(sl, ss) })
-              .to(ss, { rotate: a, duration: layer.slosh.duration * 0.2, ease: "power2.out" })
-              .to(ss, { rotate: 0, duration: layer.slosh.duration * 0.8, ease: "elastic.out(1, 0.35)" });
-          }
-        }
+        if (layer.slosh) this.kick(layer.id, level > prev ? 1 : -1);
       }
     }
     for (const el of this.q("[data-fill-wave]")) {
@@ -487,24 +595,35 @@ export class SceneRuntime {
   /* ---------------------------------------------------------------- */
 
   private syncIdle() {
+    const d = this.cur;
     for (const layer of this.theme.layers) {
       if (layer.kind !== "idle") continue;
-      if (this.reduced && layer.motion !== "twinkle" && layer.motion !== "flicker") continue;
+      let runs = this.idleRuns.get(layer.id);
+      if (!runs) { runs = new Map(); this.idleRuns.set(layer.id, runs); }
+      const allowed = !this.reduced || layer.motion === "twinkle" || layer.motion === "flicker";
+      const active = allowed && (layer.when === undefined || (d ? evaluateCondition(layer.when, d) : false));
+      if (!active) {
+        for (const stop of runs.values()) stop();
+        runs.clear();
+        continue;
+      }
       const els = layer.target ? this.q(`[data-tag~="${layer.target}"]`) : this.q(`[data-idle-own="${layer.id}"]`);
       for (const el of els) {
-        let done = this.idleDone.get(el);
-        if (!done) { done = new Set(); this.idleDone.set(el, done); }
-        if (done.has(layer.id)) continue;
-        done.add(layer.id);
-        if (layer.sample < 1 && Math.random() > layer.sample) continue;
-        const kill = this.startIdle(el, layer);
-        if (kill) {
-          const list = this.idleKill.get(el) ?? [];
-          list.push(kill);
-          this.idleKill.set(el, list);
-        }
+        if (runs.has(el)) continue;
+        const sampled = layer.sample >= 1 || this.sampleRoll(el, layer.id) < layer.sample;
+        runs.set(el, sampled ? this.startIdle(el, layer) ?? (() => {}) : () => {});
       }
     }
+  }
+
+  /** Stable per-element roll so a `when` toggle re-animates the same sample. */
+  private rolls = new WeakMap<Element, Map<string, number>>();
+  private sampleRoll(el: Element, id: string) {
+    let m = this.rolls.get(el);
+    if (!m) { m = new Map(); this.rolls.set(el, m); }
+    let v = m.get(id);
+    if (v === undefined) { v = Math.random(); m.set(id, v); }
+    return v;
   }
 
   private startIdle(el: Element, l: IdleLayer): (() => void) | null {
@@ -522,6 +641,24 @@ export class SceneRuntime {
       case "pulse": tw = gsap.fromTo(s, { scale: 1 }, { scale: 1 + a, duration: period() / 2, ease: "sine.inOut", yoyo: true, repeat: -1, onUpdate }); break;
       case "travel": tw = gsap.fromTo(s, { x: 0 }, { x: a, duration: period(), ease: "none", repeat: -1, onUpdate }); break;
       case "twinkle": tw = gsap.fromTo(s, { opacity: 1 }, { opacity: l.min, duration: (period() / 2) * slow, ease: "sine.inOut", yoyo: true, repeat: -1, onUpdate }); break;
+      case "jitter": {
+        let alive = true;
+        let pending: gsap.core.Tween | null = null;
+        const shake = () => {
+          if (!alive || !this.alive || !el.isConnected) return;
+          pending = gsap.to(s, {
+            rotate: (Math.random() - 0.5) * 2 * a,
+            sy: 1 + (Math.random() - 0.5) * a * 0.04,
+            sx: 1 + (Math.random() - 0.5) * a * 0.02,
+            duration: 0.04 + Math.random() * 0.08 * period(),
+            ease: "sine.inOut",
+            onUpdate,
+            onComplete: shake,
+          });
+        };
+        shake();
+        return () => { alive = false; pending?.kill(); gsap.to(s, { rotate: 0, sx: 1, sy: 1, duration: 0.3, ease: "power2.out", onUpdate }); };
+      }
       case "flicker": {
         let alive = true;
         let pending: gsap.core.Tween | null = null;
@@ -536,13 +673,17 @@ export class SceneRuntime {
           pending = tl as unknown as gsap.core.Tween;
         };
         pending = gsap.delayedCall(Math.random() * period() * 2, flick);
-        return () => { alive = false; pending?.kill(); gsap.killTweensOf(s, "opacity"); };
+        return () => { alive = false; pending?.kill(); gsap.killTweensOf(s, "opacity"); gsap.to(s, { opacity: 1, duration: 0.3, onUpdate }); };
       }
     }
     if (!tw) return null;
-    if (l.motion !== "twinkle") tw.progress(Math.random());
-    else tw.progress(Math.random());
-    return () => tw!.kill();
+    tw.progress(Math.random());
+    const rest: Record<string, number> = { sway: 0, float: 0, drift: 0, travel: 0, pulse: 1, twinkle: 1 };
+    const prop = l.motion === "sway" ? "rotate" : l.motion === "float" ? "y" : l.motion === "drift" || l.motion === "travel" ? "x" : l.motion === "pulse" ? "scale" : "opacity";
+    return () => {
+      tw!.kill();
+      if (this.alive && el.isConnected) gsap.to(s, { [prop]: rest[l.motion], duration: 0.4, ease: "power2.out", onUpdate });
+    };
   }
 
   /* ---------------------------------------------------------------- */
@@ -554,7 +695,9 @@ export class SceneRuntime {
     for (const l of this.theme.layers) {
       if (l.kind !== "particles" || !l.continuous) continue;
       const active = !this.reduced && evaluateCondition(l.continuous.when, d);
-      this.particles.setContinuous(l.id, active, l.continuous.rate, l.continuous.area);
+      const r = l.continuous.rate;
+      const rate = typeof r === "number" ? r : lerp(r.range[0], r.range[1], clamp(d[r.driver], 0, 1));
+      this.particles.setContinuous(l.id, active && rate > 0, rate, l.continuous.area);
     }
   }
 
@@ -605,7 +748,18 @@ export class SceneRuntime {
               const t = stepId ? input.stepTargets.get(stepId) : undefined;
               if (t) [x, y] = t.emit;
             } else if (e.at === "point" && e.point) [x, y] = e.point;
-            else if (e.at === "area" && e.area) { x = e.area[0] + Math.random() * e.area[2]; y = e.area[1] + Math.random() * e.area[3]; }
+            else if ((e.at === "area" || e.at === "fill") && e.area) {
+              let top = e.area[1];
+              const bottom = e.area[1] + e.area[3];
+              if (e.at === "fill") {
+                const em = (this.layersById.get(e.emitter) as ParticlesLayer | undefined)?.emitter;
+                const sy = em?.confine ? this.surfaceY(em.confine.fill) : null;
+                if (sy !== null) top = Math.max(top, sy + (em?.confine?.margin ?? 1) + 2);
+                if (top >= bottom) return;
+              }
+              x = e.area[0] + Math.random() * e.area[2];
+              y = top + Math.random() * (bottom - top);
+            }
             this.particles?.burst(e.emitter, x, y, e.count);
           };
           if (i === 0) fire();

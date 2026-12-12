@@ -7,6 +7,7 @@ import { Fragment, createElement, type ReactNode, type SVGProps } from "react";
 import type { Defs, Enter, StaticTransform, SvgNode } from "./schema";
 import { interp, num, evalExpr, type Vars } from "./expr";
 import { hashStr, rand } from "./math";
+import { LIMITS } from "./limits";
 
 export interface RenderCtx {
   prefix: string;
@@ -19,6 +20,21 @@ export interface RenderCtx {
   idleOwn?: string;
   /** Returns data-bind refs for a node with these tags (timeReactive layers). */
   bindFor?: (tags: string[]) => string | undefined;
+  /** Shared countdown of SVG elements this render may still create (LIMITS.renderedNodes). */
+  budget?: { left: number; warned: boolean };
+  /** Group nesting depth. */
+  depth?: number;
+}
+
+export const newBudget = () => ({ left: LIMITS.renderedNodes, warned: false });
+
+/**
+ * Text from configs or step labels that reaches the page. React renders it as a text node or
+ * an escaped attribute value — never as HTML. This also strips control characters and caps length.
+ */
+export function toPlainText(value: unknown, max: number = LIMITS.stepLabel): string {
+  const s = String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
+  return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
 
 const COLOR_FN = /^(rgba?|hsla?)\([\d\s.,%+-]+\)$/i;
@@ -33,7 +49,10 @@ export function resolvePaint(raw: string | undefined, palette: string[], prefix:
     if (Number.isFinite(i) && palette.length) return palette[((i % palette.length) + palette.length) % palette.length];
     return palette[0] ?? "none";
   }
-  if (s.startsWith("gradient:")) return `url(#${prefix}-g-${s.slice(9)})`;
+  if (s.startsWith("gradient:")) {
+    const id = s.slice(9);
+    return /^[a-zA-Z][\w-]{0,47}$/.test(id) ? `url(#${prefix}-g-${id})` : "none";
+  }
   if (HEX.test(s) || COLOR_FN.test(s)) return s;
   return "none";
 }
@@ -52,7 +71,8 @@ export function staticTransform(t: StaticTransform, v: Vars): string | undefined
 
 export function enterAttr(e: Enter | undefined, v: Vars): string {
   const base = e ?? { type: "fade" as const };
-  return JSON.stringify({ ...base, delay: num(base.delay, v, 0) });
+  const delay = Math.min(LIMITS.effectDelay, Math.max(0, num(base.delay, v, 0)));
+  return JSON.stringify({ ...base, delay });
 }
 
 const tagsOf = (n: SvgNode) => (n.tag ? (Array.isArray(n.tag) ? n.tag : [n.tag]) : []);
@@ -60,6 +80,7 @@ const tagsOf = (n: SvgNode) => (n.tag ? (Array.isArray(n.tag) ? n.tag : [n.tag])
 export function renderNodes(nodes: SvgNode[] | undefined, ctx: RenderCtx, keyBase: string): ReactNode[] {
   if (!nodes) return [];
   const out: ReactNode[] = [];
+  if ((ctx.depth ?? 0) > LIMITS.nodeDepth) return out;
   nodes.forEach((n, i) => {
     const key = `${keyBase}.${i}`;
     if (n.repeat) {
@@ -80,6 +101,14 @@ export function renderNodes(nodes: SvgNode[] | undefined, ctx: RenderCtx, keyBas
 function renderOne(n: SvgNode, ctx: RenderCtx, key: string): ReactNode {
   const v = ctx.vars;
   if (n.if !== undefined && !evalExpr(n.if, v)) return null;
+  const b = ctx.budget;
+  if (b) {
+    if (b.left <= 0) {
+      if (!b.warned) { b.warned = true; console.warn(`[scene-engine] more than ${LIMITS.renderedNodes} SVG elements; the rest are not drawn`); }
+      return null;
+    }
+    b.left--;
+  }
   const tags = tagsOf(n);
   const a: Record<string, unknown> = {};
   const fill = resolvePaint(n.fill, ctx.palette, ctx.prefix, v);
@@ -106,7 +135,7 @@ function renderOne(n: SvgNode, ctx: RenderCtx, key: string): ReactNode {
   }
 
   let el: ReactNode;
-  const innerCtx = { ...ctx, idleOwn: undefined };
+  const innerCtx = { ...ctx, idleOwn: undefined, depth: (ctx.depth ?? 0) + 1 };
   switch (n.type) {
     case "path": el = createElement("path", { ...a, d: interp(n.d, v) }); break;
     case "rect":

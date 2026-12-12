@@ -10,7 +10,7 @@ export interface LayoutSlot {
   vars: Vars;
 }
 
-export function computeLayout(rule: LayoutRule, n: number, seed: number, layerHash: number): LayoutSlot[] {
+export function computeLayout(rule: LayoutRule, n: number, seed: number, layerHash: number, weights?: number[]): LayoutSlot[] {
   const r = (i: number, k: number) => rand(seed, layerHash, i, k);
   const base = (i: number): Vars => ({ i, n, r: r(i, 1), r2: r(i, 2), r3: r(i, 3), t: 0, w: 0, h: 0, len: 100, side: 1, depth: 0 });
   const out: LayoutSlot[] = [];
@@ -99,8 +99,12 @@ export function computeLayout(rule: LayoutRule, n: number, seed: number, layerHa
 
     case "path": {
       const s = makeSampler(rule.points as Pt[], rule.smooth);
+      const ws = Array.from({ length: n }, (_, i) => (weights && weights[i] > 0 ? weights[i] : weights ? 0 : 1));
+      const total = ws.reduce((a, b) => a + b, 0) || 1;
+      let cum = 0;
       for (let i = 0; i < n; i++) {
-        const t = rule.spacing === "ends" ? (n === 1 ? 0.5 : i / (n - 1)) : (i + 0.5) / n;
+        cum += ws[i];
+        const t = rule.spacing === "ends" ? (n === 1 ? 0.5 : i / (n - 1)) : rule.spacing === "cumulative" ? cum / total : (i + 0.5) / n;
         const p = s.at(t);
         out.push({ index: i, transform: { x: p.x, y: p.y, rotate: rule.orient ? p.angle : 0, scale: 1, flip: 1 }, vars: { ...base(i), t } });
       }

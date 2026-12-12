@@ -5,15 +5,16 @@ Animated progress visuals for a task app. Every theme is **pure JSON** (`ThemeCo
 ```
 lib/scene-engine/   engine: schema.ts (Zod + types), validate.ts, derive.ts, layouts.ts, cells.ts,
                     expr.ts, render.tsx, runtime.ts (GSAP), particles.ts (canvas), ProgressScene.tsx
-themes/             bonsai.json, night-skyline.json
+themes/             bonsai.json, night-skyline.json, potion-jar.json
 app/demo/           demo page (/demo)
-scripts/            check-themes.ts (validate every theme), gen-themes.mjs (authoring aid for the demo themes)
+scripts/            check-themes.ts (validate every theme), gen-themes.mjs / gen-potion.mjs (authoring aids for the demo themes)
 ```
 
 ```bash
 npm install
 npm run dev            # http://localhost:3000/demo
-npx tsx scripts/check-themes.ts
+npm test               # expression safety, limits, text safety, theme validity
+npm run check:themes   # validate every theme in /themes
 ```
 
 ---
@@ -67,6 +68,8 @@ The scene fills its container's width and keeps the aspect ratio of `meta.viewBo
 
 **Draw order:** layers are drawn in array order (first = back). The particle canvas always sits above every SVG layer.
 
+**Interaction:** only `perStepElement` layers receive pointer events. Every other layer is `pointer-events: none`, so glass, glows and overlays drawn on top never block hovering a step.
+
 ---
 
 ## 3. Coordinates
@@ -88,7 +91,9 @@ Any field typed **Num** accepts a number or an expression string:
 
 - Operators: `+ - * / %`, `< <= > >= == !=`, `&& || !`, `a ? b : c`, parentheses.
 - Functions: `min max abs floor ceil round sqrt sin cos pow lerp(a,b,t) clamp(x,lo,hi)`. Constant: `pi`.
-- Booleans are `1`/`0`. Division by zero returns `0`. An unknown variable makes the expression `0` (with a warning).
+- Booleans are `1`/`0`. Division by zero returns `0`. Results are clamped to ±100 000.
+- **Anything else is a validation error** and the layer containing it is dropped. That includes an unknown identifier or function, property access (`.`), indexing, quotes, assignment, `;`, or more than 240 characters or 24 levels of nesting. Expressions are parsed by a small custom parser (`expr.ts`) and never reach `eval` or `Function` (§8).
+- A documented variable used where it has no value (e.g. `cx` outside a cell) evaluates to `0`, with a console warning.
 - Expressions are evaluated **once, at render**, and are for geometry only. They cannot read `progress` or time. Use conditions (§4.4) and bindings (§5.6) for anything that changes.
 
 **Interpolation.** In `d`, `points`, `fill` and `stroke`, put expressions in braces: `"M0 0 L{w} {h*0.5}"`, `"0,0 {w},0 {w},-11"`, `"${2+floor(r*3)}"`.
@@ -249,7 +254,7 @@ Inside the template, nodes can use slot states (`"undone"`, `"started"`, `"done"
 | `tree` | `spine: [[x,y]…]` (trunk centre line, bottom→top), `tRange [.18,.92]`, `elevation [8,40]` (deg, bottom→top), `length [70,40]` (bottom→top), `lengthJitter .12`, `angleJitter 6`, `trunkWidth [10,4]`, `startSide "left"` | anchors spread evenly along the spine. Sides alternate. Anchors sit on the trunk edge. | Draw the branch pointing **right (+x) from (0,0) at unit length 100**, curving up (−y). The engine rotates it, scales it by `len/100`, and mirrors left branches. Use `rotate: "-rot"` on parts that must stay level (foliage pads). |
 | `grid` | `area [x,y,w,h]`, `columns "auto"\|n`, `gap 4`, `rowGap`, `widthJitter 0`, `height [min,max]` | `"auto"`: one bottom-aligned row with random widths and heights (skyline, shelf). A number: a uniform grid, top-down. | Local (0,0) is the box's top-left. Use `w`, `h`. |
 | `scatter` | `area [x,y,w,h]`, `shape "rect"\|"ellipse"`, `minDistance`, `scale [1,1]`, `rotate [0,0]` | well-spaced random points. Earlier slots never move when steps are added. | Local (0,0) is the point. |
-| `path` | `points [[x,y]…]`, `smooth true`, `orient false`, `spacing "even"\|"ends"` | evenly along the path (`ends` = first and last slot on the endpoints). | Local (0,0) is the point. With `orient: true`, +x follows the tangent. |
+| `path` | `points [[x,y]…]`, `smooth true`, `orient false`, `spacing "even"\|"ends"\|"cumulative"` | `even`: (i+½)/n along the path. `ends`: first and last slot on the endpoints. `cumulative`: at (Σ weight of slots 0…i) ÷ Σ weight, i.e. where progress lands when that step is done. Use a straight path from the fill level at progress 0 to the level at 1 and the marks line up with a `fill`. | Local (0,0) is the point. With `orient: true`, +x follows the tangent. |
 
 **Cells** (`element.cells`): windows on a building, leaves on a branch, coins in a jar.
 
@@ -277,7 +282,8 @@ Inside the template, nodes can use slot states (`"undone"`, `"started"`, `"done"
 | `direction` | `"up"` | `up down left right` |
 | `range` | `[0,1]` | Progress 0–1 maps onto this fill level |
 | `wave` | — | `{ amplitude 3, wavelength 40, period 3 }` (liquid) |
-| `slosh` | — | `{ angle 4, duration 1.4 }`: a damped tilt each time the level changes |
+| `slosh` | — | `{ angle 4, duration 1.4, interactive false }`. A damped spring tilts the liquid around the bottom centre each time the level changes. `angle` is the peak in degrees and `duration` sets the oscillation speed. With `interactive: true`, pointer movement over the scene also kicks it, and on devices that report orientation the liquid leans against the tilt. iOS asks permission on the first tap on the scene, and if permission is refused or there is no sensor, it is skipped. Off under reduced motion. |
+| `tints` | `[]` | Up to 6 extra paints drawn with **the same surface shape**, so they share level, wave and slosh: `{ paint "none", opacity 1, stroke?, strokeWidth?, visibleWhen?, enter? }`. Use them for a shade that fades in at 50% (`visibleWhen: { progress: [0.5, 1] }`), a glowing core, or a finale blaze. With a liquid, a `stroke` only shows along the surface (the sides are clipped), which draws a meniscus line. Note: `units: "user"` gradients on fill paints are in the liquid's own coordinates and **move with the surface** (surface ≈ `bounds.y`). |
 | `nodes`, `opacityRange` | `[]`, `[0,1]` | glow mode |
 | `duration` | .7 | Level tween |
 
@@ -291,9 +297,12 @@ Inside the template, nodes can use slot states (`"undone"`, `"started"`, `"done"
 | `nodes` | required | The follower, drawn around (0,0) |
 | `showPath` | — | `{ stroke, strokeWidth 1, opacity .4, dasharray? }` draws the track |
 | `duration` | .8 | Tween when the driver changes |
+| `ease` | ease-in-out | `smooth snappy spring soft linear bounce`, e.g. `smooth` for a pop that slows down as it rolls to a stop |
 
 #### `particles`: a canvas emitter
 `{ "kind": "particles", "id": "...", "emitter": Emitter, "continuous"?: { rate, when: Condition, area: [x,y,w,h] } }`
+
+`rate` is particles per second, or `{ driver: "progress" | "timeUsed" | "pace", range: [rateAt0, rateAt1] }` for a rate that follows a driver (driver clamped to 0–1). Example: bubbles that thicken as progress grows.
 
 An emitter fires when an effect references its id (bursts). With `continuous`, it also emits `rate` particles per second at random points in `area` while `when` holds (e.g. falling petals during the finale, dust motes in daylight).
 
@@ -315,6 +324,7 @@ An emitter fires when an effect references its id (bursts). With `continuous`, i
 | `blend` | `"normal"` | `"add"` for light (sparks, fireworks) |
 | `trail` | .06 | Streak length factor |
 | `onDeath` | — | Emitter id fired where each particle dies (rocket → burst → crackle) |
+| `confine` | — | `{ fill: layerId, margin 1 }`. Particles spawn only below that fill's current (animated) surface and die when they rise above it, like bubbles. The fill must be `direction: "up"`. |
 
 There are at most 900 live particles. The loop runs only while particles exist or a continuous emitter is active.
 
@@ -324,7 +334,7 @@ There are at most 900 live particles. The loop runs only while particles exist o
 | Binding field | Default | |
 |---|---|---|
 | `target` | `"*"` | A tag of nodes in this layer, or `"*"` for the whole layer group |
-| `prop` | required | `opacity x y rotate scale fill` (`x`, `y` are offsets; `opacity` multiplies the node's opacity) |
+| `prop` | required | `opacity x y rotate scale scaleX scaleY fill` (`x`, `y` are offsets; `opacity` multiplies the node's opacity; scale props use the node's `origin`, e.g. a candle that shrinks toward its base with `scaleY`) |
 | `driver` | `"timeUsed"` | `timeUsed`, `pace` or `progress` |
 | `stops` | required | `[[driverValue, value], …]` sorted by driver value. Linear between stops, clamped outside. Values are numbers, or colours for `fill`. |
 | `duration` | .6 | Tween when the value changes |
@@ -336,7 +346,8 @@ Prefer **opacity cross-fades between stacked layers** (morning / golden / dusk s
 
 | Field | Default | |
 |---|---|---|
-| `motion` | required | `sway` (rotate ±amplitude°), `float` (y ±amp), `drift` (x ±amp), `pulse` (scale 1→1+amp), `twinkle` (opacity 1↔min), `flicker` (random quick dips, then a pause), `travel` (x from 0 to amp, looping; negative = leftwards) |
+| `motion` | required | `sway` (rotate ±amplitude°), `float` (y ±amp), `drift` (x ±amp), `pulse` (scale 1→1+amp), `twinkle` (opacity 1↔min), `flicker` (random quick dips, then a pause), `travel` (x from 0 to amp, looping; negative = leftwards), `jitter` (rapid random rotate ±amp° and a slight squash, e.g. a nervous flame) |
+| `when` | — | Condition. The motion runs only while it holds (e.g. `{ pace: [-1, -0.2] }`) and eases back to rest when it stops. |
 | `amplitude` | 2 | Degrees, units or scale delta, depending on motion |
 | `period` | `[3,5]` | Seconds per cycle. A range picks a random period per node so motion never syncs up. |
 | `sample` | 1 | Share of matching nodes animated (use < 1 for hundreds of windows or leaves) |
@@ -351,10 +362,10 @@ Effects run from `onStepComplete`, `onStepUndo`, `milestones` and `finale`. Each
 
 | `type` | Fields (defaults) | Does |
 |---|---|---|
-| `particles` | `emitter`, `at: "element" \| "center" \| "point" \| "area"` (`element`), `point`, `area`, `count`, `repeat 1`, `interval .25` | A burst (or several) of the emitter |
+| `particles` | `emitter`, `at: "element" \| "center" \| "point" \| "area" \| "fill"` (`element`), `point`, `area`, `count`, `repeat 1`, `interval .25` | A burst (or several) of the emitter. `fill`: a random point in `area` that lies below the surface of the emitter's `confine.fill`. |
 | `pulse` | `target "element" \| "scene" \| tag`, `scale 1.06`, `duration .45` | Scale up, then spring back (about the element's `pivot`) |
 | `bounce` | `target`, `amount .12`, `duration .55` | Squash and stretch about the pivot |
-| `glow` | `target "element" \| "scene" \| tag`, `tag "glow"`, `peak 1`, `duration .9` | Flashes nodes with `tag` inside the target. Those nodes start invisible automatically. |
+| `glow` | `target "element" \| "scene" \| tag`, `tag "glow"`, `peak 1`, `duration .9` | `element`/`scene`: flashes nodes with `tag` inside the target. A tag as `target`: flashes the nodes with that tag. Flashed nodes start invisible automatically. |
 | `flash` | `color "#ffffff"`, `peak .2`, `duration .6` | A full-scene light flash |
 
 - **onStepComplete:** fires per completed step. If several steps complete at once, their effects stagger by 90 ms, up to 10.
@@ -373,6 +384,13 @@ Effects run from `onStepComplete`, `onStepUndo`, `milestones` and `finale`. Each
 | idle | branches sway, crown sways, 35% of leaves flutter, sun halo breathes, dust motes, stars twinkle at dusk | stars twinkle, 14% of unlit windows flicker, roof beacons blink, traffic travels, clouds drift, moon halo breathes |
 | time-reactive | three stacked skies cross-fade (morning → golden → dusk), warm wash and dusk shade, the sun follows an arc and sets, the pot shadow shifts, stars fade in | the moon follows an arc with `timeUsed`; clouds roll in when `pace < −0.2`; the city glow tracks `progress` |
 | finale | blossoms pop on every pad (random stagger), petal burst, drifting petals, pink flash | 10 rockets → per-burst-colour bursts → crackle, warm flash, all building glows pulse |
+
+**Potion Jar** (`fill` liquid in a round-flask clip):
+- **Per step:** a `path` layout with `cumulative` spacing places one etched level mark per step, exactly where the liquid lands. Completing a step raises the level, kicks the slosh spring, sends a confined bubble burst through the liquid, and glints the mark.
+- **Idle:** the liquid wave never stops. Bubbles rise all the time and thicken with progress. The candle flame sways and its light flickers, and the window stars twinkle. Moving the pointer over the scene sloshes the liquid, and on mobile the liquid leans with the device where tilt is available.
+- **Time-reactive:** the candle shrinks (`scaleY`) as `timeUsed` grows, while the flame and its light move down with it and the flame gets smaller. When `pace < −0.2`, the flame `jitter`s and flickers (idle `when`).
+- **Milestone (50%):** a teal tint fades into the liquid and the glow brightens.
+- **Finale:** the liquid blazes, the cork pops along an arc and rolls on the table (a `pathFollower` driven by progress 0.995→1), sparkles burst from the neck, and vapour keeps rising.
 
 ---
 
@@ -394,4 +412,50 @@ Effects run from `onStepComplete`, `onStepUndo`, `milestones` and `finale`. Each
 9. `finale`: 2–3 s, made of a burst + a flash + nodes with `visibleWhen: "finale"`, and optionally a continuous emitter with `when: "finale"`.
 10. Stay within budget: about 1,500 rendered SVG elements at 12 steps, 6 or fewer `filter` uses, and continuous emitters at 6 particles per second or fewer.
 
-Check a theme with `npx tsx scripts/check-themes.ts`. Any line of output means something was dropped or defaulted.
+Check a theme with `npm run check:themes`. Any line of output means something was dropped, clamped or defaulted.
+
+---
+
+## 8. Safety and resource limits
+
+### Expressions
+`expr.ts` tokenizes into numbers, identifiers and a fixed set of operator characters, then compiles a tree of closures with a recursive-descent parser. Identifiers are checked **at compile time** against frozen whitelists (`FUNCTIONS`, `VARIABLES`). At run time, variables are read with an own-property check, and only finite numbers are accepted. Nothing is ever turned into JavaScript. `tests/expr.test.ts` feeds it inputs such as `constructor.constructor('alert(1)')()`, `window.location`, `this` and `__proto__`, and also scans the engine source for `eval`, `Function(`, string timers and `innerHTML`.
+
+### Strings that become markup
+- **Path data** (`d`) may contain only path commands, numbers and `{expr}` blocks.
+- **`points`** may contain only numbers and `{expr}` blocks.
+- **Paints** must match one of the forms in §4.3. A gradient reference must be a valid id.
+- **Effect and binding `target`s** must be tag-shaped, because they are used in DOM selectors.
+- **Theme name, description and step labels** reach the page only as React text nodes or escaped attribute values (never HTML). Control and bidi-override characters are stripped, and labels are capped at 200 characters (`toPlainText`). `tests/text-safety.test.tsx` renders `<img onerror>` / `<script>` labels and checks that no element is created.
+
+### Limits (`limits.ts`)
+Oversized **numbers are clamped** to the maximum and oversized **lists are truncated**, each with a warning in `issues`. Over-long `name` and `description` are truncated. Over-long **code-like strings (expressions, path data, paints) are rejected**, because a cut-off path or expression would be malformed, so their layer is dropped.
+
+| Area | Limit |
+|---|---|
+| Layers | 40 |
+| Nodes per layer / group children | 200 / 200 |
+| Group nesting depth | 12 (deeper children removed) |
+| `repeat.count` | 400 |
+| Rendered SVG elements per scene (all repeats, slots, cells) | 6 000 (the rest are not drawn) |
+| Per-step slots (`count.max`) | 24 |
+| Element template nodes / hit-area nodes | 60 / 6 |
+| Cell `on` / `off` nodes | 20 each |
+| Cells per slot | 200 (`scatter`/`along` count ≤ 120) |
+| Particles per burst | 300 |
+| Particles on screen (all emitters) | 900 |
+| Continuous emitter rate | 60/s |
+| Particle life | 10 s |
+| Effect `repeat` | 30 |
+| Enter / binding duration | 4 s |
+| Effect duration / delay | 4 s / 6 s |
+| Finale duration | 5 s |
+| Idle period | 60 s |
+| Cell cascade duration / delay | 3 s |
+| Effects per list / finale effects / milestones / bindings | 8 / 16 / 8 / 20 |
+| Palette / gradients / stops / filters | 16 / 40 / 12 / 10 |
+| Polyline points (spine, path, follower) | 60 |
+| Path data / polygon points / expression / paint | 8 000 / 4 000 / 240 / 160 characters |
+| Theme name / description / step label | 60 / 400 / 200 characters |
+| Coordinates (points, boxes) / any number | ±10 000 / ±100 000 |
+| `onDeath` chains | must not loop (a loop is broken with a warning) |

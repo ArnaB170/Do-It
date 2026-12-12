@@ -6,25 +6,46 @@
  * capability, extend this schema and the engine; never special-case a theme.
  */
 import { z } from "zod";
+import { LIMITS as L } from "./limits";
+import { checkExpr, checkInterpolated, stripInterpolations } from "./expr";
+
+const exprCheck = (s: string, ctx: z.RefinementCtx) => {
+  const e = checkExpr(s);
+  if (e) ctx.addIssue({ code: "custom", message: `invalid expression: ${e}` });
+};
+const interpCheck = (charset: RegExp, what: string) => (s: string, ctx: z.RefinementCtx) => {
+  const e = checkInterpolated(s);
+  if (e) { ctx.addIssue({ code: "custom", message: `invalid expression in ${what}: ${e}` }); return; }
+  if (!charset.test(stripInterpolations(s))) ctx.addIssue({ code: "custom", message: `${what} contains characters that are not allowed` });
+};
 
 /* ------------------------------------------------------------------ */
 /* Scalars                                                             */
 /* ------------------------------------------------------------------ */
 
 /** A number, or an expression string evaluated against the current variables (see expr.ts). */
-export const Num = z.union([z.number(), z.string().min(1).max(240)]);
+export const Num = z.union([
+  z.number().min(-L.absValue).max(L.absValue),
+  z.string().min(1).max(L.expression).superRefine(exprCheck),
+]);
 export type Num = z.infer<typeof Num>;
 
 const NumPoint = z.tuple([Num, Num]);
-const Point = z.tuple([z.number(), z.number()]);
-const Range = z.tuple([z.number(), z.number()]);
-const Box = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+const Coord = z.number().min(-L.coordinate).max(L.coordinate);
+const Point = z.tuple([Coord, Coord]);
+const Range = z.tuple([z.number().min(-L.absValue).max(L.absValue), z.number().min(-L.absValue).max(L.absValue)]);
+const Box = z.tuple([Coord, Coord, Coord, Coord]);
+/** A [min, max] pair with both ends inside [lo, hi]. */
+const RangeIn = (lo: number, hi: number) => z.tuple([z.number().min(lo).max(hi), z.number().min(lo).max(hi)]);
 const NumBox = z.tuple([Num, Num, Num, Num]);
 
 const Hex = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "expected #rgb, #rrggbb or #rrggbbaa");
 
 /** Paint: "#hex" | "rgba(...)" | "$n" (palette index) | "gradient:id" | "none". `{expr}` interpolation allowed. */
-export const Paint = z.string().min(1).max(160);
+export const PAINT_FORM = /^(#[0-9a-fA-F]{3,8}|(rgba?|hsla?)\([\d\s.,%+-]+\)|\$-?\d+(\.\d+)?|gradient:[a-zA-Z][\w-]{0,47}|none|transparent)$/;
+export const Paint = z.string().min(1).max(L.paint).superRefine(interpCheck(PAINT_FORM, "paint"));
+const PATH_CHARS = /^[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+-]*$/;
+const POINTS_CHARS = /^[0-9eE\s,.+-]*$/;
 
 const Id = z.string().regex(/^[a-zA-Z][\w-]{0,47}$/, "ids start with a letter; letters, digits, _ and - only");
 const Tag = z.string().regex(/^[a-zA-Z][\w-]{0,31}$/);
@@ -62,7 +83,7 @@ export type Condition = z.infer<typeof Condition>;
 export const Enter = z
   .object({
     type: z.enum(["fade", "pop", "grow", "rise", "none"]).default("fade"),
-    duration: z.number().min(0).max(4).optional(),
+    duration: z.number().min(0).max(L.enterDuration).optional(),
     delay: Num.optional(),
     ease: EaseName.optional(),
     /** pop/grow: starting scale. rise: starting y offset (scene units). */
@@ -87,18 +108,18 @@ export const StaticTransform = z
   .strict();
 export type StaticTransform = z.infer<typeof StaticTransform>;
 
-export const Repeat = z.object({ count: z.number().int().min(1).max(400), seed: z.number().optional() }).strict();
+export const Repeat = z.object({ count: z.number().int().min(1).max(L.repeatCount), seed: z.number().optional() }).strict();
 
 const nodeCommon = {
   tag: z.union([Tag, z.array(Tag).max(6)]).optional(),
-  if: z.string().max(240).optional(),
+  if: z.string().min(1).max(L.expression).superRefine(exprCheck).optional(),
   repeat: Repeat.optional(),
   fill: Paint.optional(),
   stroke: Paint.optional(),
   strokeWidth: Num.optional(),
   strokeLinecap: z.enum(["butt", "round", "square"]).optional(),
   strokeLinejoin: z.enum(["miter", "round", "bevel"]).optional(),
-  strokeDasharray: z.string().max(60).optional(),
+  strokeDasharray: z.string().max(60).regex(/^[0-9\s,.]*$/, "numbers, spaces and commas only").optional(),
   opacity: Num.optional(),
   filter: Id.optional(),
   blend: z.enum(["normal", "screen", "multiply", "overlay", "soft-light", "lighten"]).optional(),
@@ -138,13 +159,13 @@ export type SvgNode =
 
 export const SvgNode: z.ZodType<SvgNode> = z.lazy(() =>
   z.discriminatedUnion("type", [
-    z.object({ ...nodeCommon, type: z.literal("path"), d: z.string().min(1).max(8000) }).strict(),
+    z.object({ ...nodeCommon, type: z.literal("path"), d: z.string().min(1).max(L.pathData).superRefine(interpCheck(PATH_CHARS, "path data")) }).strict(),
     z.object({ ...nodeCommon, type: z.literal("rect"), x: Num.optional(), y: Num.optional(), w: Num, h: Num, rx: Num.optional() }).strict(),
     z.object({ ...nodeCommon, type: z.literal("circle"), cx: Num.optional(), cy: Num.optional(), r: Num }).strict(),
     z.object({ ...nodeCommon, type: z.literal("ellipse"), cx: Num.optional(), cy: Num.optional(), rx: Num, ry: Num }).strict(),
-    z.object({ ...nodeCommon, type: z.literal("polygon"), points: z.string().min(1).max(4000) }).strict(),
+    z.object({ ...nodeCommon, type: z.literal("polygon"), points: z.string().min(1).max(L.polygonPoints).superRefine(interpCheck(POINTS_CHARS, "points")) }).strict(),
     z.object({ ...nodeCommon, type: z.literal("line"), x1: Num, y1: Num, x2: Num, y2: Num }).strict(),
-    z.object({ ...nodeCommon, type: z.literal("group"), children: z.array(SvgNode).max(200) }).strict(),
+    z.object({ ...nodeCommon, type: z.literal("group"), children: z.array(SvgNode).max(L.groupChildren) }).strict(),
   ]),
 ) as z.ZodType<SvgNode>;
 
@@ -164,7 +185,7 @@ export const GradientDef = z.discriminatedUnion("type", [
       x2: z.number().default(0),
       y2: z.number().default(1),
       units: z.enum(["bbox", "user"]).default("bbox"),
-      stops: z.array(Stop).min(1).max(12),
+      stops: z.array(Stop).min(1).max(L.gradientStops),
     })
     .strict(),
   z
@@ -177,7 +198,7 @@ export const GradientDef = z.discriminatedUnion("type", [
       fx: z.number().optional(),
       fy: z.number().optional(),
       units: z.enum(["bbox", "user"]).default("bbox"),
-      stops: z.array(Stop).min(1).max(12),
+      stops: z.array(Stop).min(1).max(L.gradientStops),
     })
     .strict(),
 ]);
@@ -196,8 +217,8 @@ export type FilterDef = z.infer<typeof FilterDef>;
 
 export const Defs = z
   .object({
-    gradients: z.array(GradientDef).max(40).default([]),
-    filters: z.array(FilterDef).max(10).default([]),
+    gradients: z.array(GradientDef).max(L.gradients).default([]),
+    filters: z.array(FilterDef).max(L.filters).default([]),
   })
   .strict();
 export type Defs = z.infer<typeof Defs>;
@@ -211,7 +232,7 @@ export const LayoutRule = z.discriminatedUnion("type", [
     .object({
       type: z.literal("tree"),
       /** Trunk centre line, bottom to top. Branch anchors are sampled along it. */
-      spine: z.array(Point).min(2).max(40),
+      spine: z.array(Point).min(2).max(L.polylinePoints),
       /** Portion of the spine (0 bottom – 1 top) where branches attach. */
       tRange: Range.default([0.18, 0.92]),
       /** Branch elevation above horizontal in degrees, at bottom → top. */
@@ -253,10 +274,11 @@ export const LayoutRule = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("path"),
-      points: z.array(Point).min(2).max(60),
+      points: z.array(Point).min(2).max(L.polylinePoints),
       smooth: z.boolean().default(true),
       orient: z.boolean().default(false),
-      spacing: z.enum(["even", "ends"]).default("even"),
+      /** even: (i+.5)/n · ends: first/last on the endpoints · cumulative: where cumulative step weight lands, (Σw up to slot)/Σw — matches a fill's level. */
+      spacing: z.enum(["even", "ends", "cumulative"]).default("even"),
     })
     .strict(),
 ]);
@@ -272,8 +294,8 @@ export const CellArrange = z.discriminatedUnion("type", [
       type: z.literal("grid"),
       /** [x, y, w, h] in element-local units (expressions allowed). */
       area: NumBox,
-      cellW: z.number().positive(),
-      cellH: z.number().positive(),
+      cellW: z.number().min(0.5).max(L.coordinate),
+      cellH: z.number().min(0.5).max(L.coordinate),
       gapX: z.number().min(0).default(2),
       gapY: z.number().min(0).default(2),
     })
@@ -283,7 +305,7 @@ export const CellArrange = z.discriminatedUnion("type", [
       type: z.literal("scatter"),
       center: NumPoint,
       radius: NumPoint,
-      count: z.number().int().min(1).max(120),
+      count: z.number().int().min(1).max(L.cellArrangeCount),
       minDistance: z.number().min(0).optional(),
     })
     .strict(),
@@ -292,7 +314,7 @@ export const CellArrange = z.discriminatedUnion("type", [
       type: z.literal("along"),
       from: NumPoint,
       to: NumPoint,
-      count: z.number().int().min(1).max(120),
+      count: z.number().int().min(1).max(L.cellArrangeCount),
       jitter: z.number().min(0).default(0),
     })
     .strict(),
@@ -304,9 +326,9 @@ export const CellSpec = z
     /** Static transform applied to all cells (e.g. keep a foliage pad level: { rotate: "-rot" }). */
     transform: StaticTransform.optional(),
     /** Drawn for every cell, always (an unlit window). */
-    off: z.array(SvgNode).max(20).default([]),
+    off: z.array(SvgNode).max(L.cellNodes).default([]),
     /** Drawn when the cell's step is done (a lit window, a leaf). */
-    on: z.array(SvgNode).min(1).max(20),
+    on: z.array(SvgNode).min(1).max(L.cellNodes),
     /** Fraction of cells that can ever turn on (the rest stay off). */
     onRatio: z.number().min(0).max(1).default(1),
     /** On filler slots (no step): fraction of cells shown on, permanently. */
@@ -314,8 +336,8 @@ export const CellSpec = z
     order: z.enum(["index", "random", "bottomUp", "topDown", "centerOut"]).default("index"),
     stagger: z.number().min(0).max(0.5).default(0.03),
     /** Cap on the whole cascade, seconds. */
-    maxDuration: z.number().min(0).max(3).default(0.8),
-    delay: z.number().min(0).max(3).default(0),
+    maxDuration: z.number().min(0).max(L.cascadeDuration).default(0.8),
+    delay: z.number().min(0).max(L.cascadeDuration).default(0),
     enter: Enter.default({ type: "pop" }),
   })
   .strict();
@@ -325,7 +347,10 @@ export type CellSpec = z.infer<typeof CellSpec>;
 /* Effects                                                             */
 /* ------------------------------------------------------------------ */
 
-const effectBase = { delay: z.number().min(0).max(6).default(0) };
+const effectBase = { delay: z.number().min(0).max(L.effectDelay).default(0) };
+/** "element", "scene", or a node tag. Restricted to tag characters (it is used in DOM selectors). */
+const EffectTarget = Tag;
+const Dur = (def: number) => z.number().min(0.05).max(L.effectDuration).default(def);
 
 export const Effect = z.discriminatedUnion("type", [
   z
@@ -333,11 +358,12 @@ export const Effect = z.discriminatedUnion("type", [
       ...effectBase,
       type: z.literal("particles"),
       emitter: Id,
-      at: z.enum(["element", "center", "point", "area"]).default("element"),
+      /** fill: random point in `area` that is below the current surface of the emitter's `confine.fill`. */
+      at: z.enum(["element", "center", "point", "area", "fill"]).default("element"),
       point: Point.optional(),
       area: Box.optional(),
-      count: z.number().int().min(1).max(300).optional(),
-      repeat: z.number().int().min(1).max(30).default(1),
+      count: z.number().int().min(1).max(L.particlesPerBurst).optional(),
+      repeat: z.number().int().min(1).max(L.effectRepeat).default(1),
       interval: z.number().min(0).max(3).default(0.25),
     })
     .strict(),
@@ -345,29 +371,29 @@ export const Effect = z.discriminatedUnion("type", [
     .object({
       ...effectBase,
       type: z.literal("pulse"),
-      target: z.string().default("element"),
+      target: EffectTarget.default("element"),
       scale: z.number().min(0.5).max(2).default(1.06),
-      duration: z.number().min(0.05).max(3).default(0.45),
+      duration: Dur(0.45),
     })
     .strict(),
   z
     .object({
       ...effectBase,
       type: z.literal("bounce"),
-      target: z.string().default("element"),
+      target: EffectTarget.default("element"),
       amount: z.number().min(0).max(0.6).default(0.12),
-      duration: z.number().min(0.05).max(3).default(0.55),
+      duration: Dur(0.55),
     })
     .strict(),
   z
     .object({
       ...effectBase,
       type: z.literal("glow"),
-      target: z.string().default("element"),
+      target: EffectTarget.default("element"),
       /** Nodes with this tag inside the target are flashed. Keep them at opacity 0 in the template. */
       tag: Tag.default("glow"),
       peak: z.number().min(0).max(1).default(1),
-      duration: z.number().min(0.05).max(4).default(0.9),
+      duration: Dur(0.9),
     })
     .strict(),
   z
@@ -376,7 +402,7 @@ export const Effect = z.discriminatedUnion("type", [
       type: z.literal("flash"),
       color: Paint.default("#ffffff"),
       peak: z.number().min(0).max(1).default(0.2),
-      duration: z.number().min(0.05).max(3).default(0.6),
+      duration: Dur(0.6),
     })
     .strict(),
 ]);
@@ -390,18 +416,18 @@ export const Emitter = z
   .object({
     shape: z.enum(["circle", "square", "petal", "leaf", "spark", "streak", "ring", "star"]).default("circle"),
     colors: z.array(Paint).min(1).max(12),
-    count: z.union([z.number().int().min(1).max(300), Range]).default(12),
+    count: z.union([z.number().int().min(1).max(L.particlesPerBurst), RangeIn(1, L.particlesPerBurst)]).default(12),
     /** Direction in degrees; -90 is up. */
     angle: z.number().default(-90),
     spread: z.number().min(0).max(360).default(360),
-    speed: Range.default([40, 120]),
-    gravity: z.number().default(60),
+    speed: RangeIn(0, 2000).default([40, 120]),
+    gravity: z.number().min(-2000).max(2000).default(60),
     /** Fraction of velocity kept per second (1 = no drag). */
     drag: z.number().min(0).max(1).default(0.6),
-    life: Range.default([0.8, 1.4]),
-    size: Range.default([2, 4]),
+    life: RangeIn(0.05, L.particleLife).default([0.8, 1.4]),
+    size: RangeIn(0, 100).default([2, 4]),
     sizeEnd: z.number().min(0).max(4).default(1),
-    spin: Range.default([0, 0]),
+    spin: RangeIn(-3600, 3600).default([0, 0]),
     wobble: z.number().min(0).max(80).default(0),
     wobbleSpeed: z.number().min(0).max(20).default(2),
     jitter: z.number().min(0).max(200).default(0),
@@ -411,6 +437,8 @@ export const Emitter = z
     trail: z.number().min(0).max(1).default(0.06),
     /** perBurst: every particle of one burst shares a colour (fireworks). */
     colorMode: z.enum(["perParticle", "perBurst"]).default("perParticle"),
+    /** Keep particles inside a fill: they spawn below its surface and die when they rise above it (bubbles). Fill must have direction "up". */
+    confine: z.object({ fill: Id, margin: z.number().min(0).max(50).default(1) }).strict().optional(),
     /** Emitter id fired at each particle's death position (fireworks). */
     onDeath: Id.optional(),
   })
@@ -428,7 +456,7 @@ const layerBase = {
   enter: Enter.optional(),
 };
 
-export const ShapeLayer = z.object({ ...layerBase, kind: z.literal("shape"), nodes: z.array(SvgNode).max(200) }).strict();
+export const ShapeLayer = z.object({ ...layerBase, kind: z.literal("shape"), nodes: z.array(SvgNode).max(L.nodesPerLayer) }).strict();
 
 export const PerStepElementLayer = z
   .object({
@@ -436,18 +464,18 @@ export const PerStepElementLayer = z
     kind: z.literal("perStepElement"),
     layout: LayoutRule,
     /** Number of slots = clamp(stepCount, min, max). Extra slots are fillers; extra steps share slots. */
-    count: z.object({ min: z.number().int().min(0).max(24).default(0), max: z.number().int().min(1).max(24).default(16) }).strict().default({ min: 0, max: 16 }),
+    count: z.object({ min: z.number().int().min(0).max(L.slots).default(0), max: z.number().int().min(1).max(L.slots).default(16) }).strict().default({ min: 0, max: 16 }),
     distribute: z.enum(["spread", "sequential"]).default("spread"),
     element: z
       .object({
-        nodes: z.array(SvgNode).max(60).default([]),
+        nodes: z.array(SvgNode).max(L.elementNodes).default([]),
         cells: CellSpec.optional(),
         /** Element-local point where element-targeted particles spawn. */
         emitPoint: NumPoint.default([0, 0]),
         /** Element-local pivot for pulse/bounce. */
         pivot: NumPoint.default([0, 0]),
         /** Invisible shapes that receive hover/tap/focus. */
-        hitArea: z.array(SvgNode).max(6).default([]),
+        hitArea: z.array(SvgNode).max(L.hitAreaNodes).default([]),
       })
       .strict(),
   })
@@ -467,7 +495,32 @@ export const FillLayer = z
     /** Maps progress 0–1 onto this fill-level range. */
     range: Range.default([0, 1]),
     wave: z.object({ amplitude: z.number().min(0).max(40).default(3), wavelength: z.number().min(4).max(400).default(40), period: z.number().min(0.3).max(20).default(3) }).strict().optional(),
-    slosh: z.object({ angle: z.number().min(0).max(20).default(4), duration: z.number().min(0.2).max(4).default(1.4) }).strict().optional(),
+    slosh: z
+      .object({
+        angle: z.number().min(0).max(20).default(4),
+        duration: z.number().min(0.2).max(L.enterDuration).default(1.4),
+        /** Also slosh on pointer movement over the scene, and lean with device tilt where the browser allows it. */
+        interactive: z.boolean().default(false),
+      })
+      .strict()
+      .optional(),
+    /** Extra paints drawn with the same surface shape (they share level, wave and slosh), e.g. a shade that appears at 50%. */
+    tints: z
+      .array(
+        z
+          .object({
+            paint: Paint.default("none"),
+            opacity: z.number().min(0).max(1).default(1),
+            /** A stroke on a liquid tint shows only along the surface (the rest is clipped): a meniscus line. */
+            stroke: Paint.optional(),
+            strokeWidth: z.number().min(0).max(20).optional(),
+            visibleWhen: Condition.optional(),
+            enter: Enter.optional(),
+          })
+          .strict(),
+      )
+      .max(6)
+      .default([]),
     /** glow mode: nodes whose opacity follows progress across opacityRange. */
     nodes: z.array(SvgNode).max(40).default([]),
     opacityRange: Range.default([0, 1]),
@@ -479,7 +532,7 @@ export const PathFollowerLayer = z
   .object({
     ...layerBase,
     kind: z.literal("pathFollower"),
-    points: z.array(Point).min(2).max(60),
+    points: z.array(Point).min(2).max(L.polylinePoints),
     smooth: z.boolean().default(true),
     driver: Driver.default("progress"),
     /** Driver value range mapped to path start → end. */
@@ -487,8 +540,10 @@ export const PathFollowerLayer = z
     orient: z.boolean().default(false),
     /** The follower, drawn around (0,0). */
     nodes: z.array(SvgNode).min(1).max(40),
-    showPath: z.object({ stroke: Paint, strokeWidth: z.number().default(1), opacity: z.number().default(0.4), dasharray: z.string().optional() }).strict().optional(),
-    duration: z.number().min(0).max(4).default(0.8),
+    showPath: z.object({ stroke: Paint, strokeWidth: z.number().default(1), opacity: z.number().default(0.4), dasharray: z.string().max(60).regex(/^[0-9\s,.]*$/).optional() }).strict().optional(),
+    duration: z.number().min(0).max(L.enterDuration).default(0.8),
+    /** Easing of the move along the path (default: ease-in-out). */
+    ease: EaseName.optional(),
   })
   .strict();
 
@@ -497,25 +552,36 @@ export const ParticlesLayer = z
     id: Id,
     kind: z.literal("particles"),
     emitter: Emitter,
-    continuous: z.object({ rate: z.number().min(0.1).max(120), when: Condition, area: Box }).strict().optional(),
+    continuous: z
+      .object({
+        /** Particles per second, or a rate that follows a driver: { driver, range: [rateAt0, rateAt1] } (driver value clamped to 0–1). */
+        rate: z.union([
+          z.number().min(0.1).max(L.continuousRate),
+          z.object({ driver: Driver.default("progress"), range: RangeIn(0, L.continuousRate) }).strict(),
+        ]),
+        when: Condition,
+        area: Box,
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
 export const Binding = z
   .object({
     /** Tag of nodes inside this layer, or "*" for the whole layer. */
-    target: z.string().default("*"),
-    prop: z.enum(["opacity", "x", "y", "rotate", "scale", "fill"]),
+    target: z.union([z.literal("*"), Tag]).default("*"),
+    prop: z.enum(["opacity", "x", "y", "rotate", "scale", "scaleX", "scaleY", "fill"]),
     driver: Driver.default("timeUsed"),
     /** [driverValue, propValue] pairs, sorted by driverValue; linear in between, clamped outside. */
-    stops: z.array(z.tuple([z.number(), z.union([z.number(), z.string()])])).min(1).max(12),
-    duration: z.number().min(0).max(4).default(0.6),
+    stops: z.array(z.tuple([z.number().min(-L.absValue).max(L.absValue), z.union([z.number().min(-L.absValue).max(L.absValue), Paint])])).min(1).max(L.bindingStops),
+    duration: z.number().min(0).max(L.enterDuration).default(0.6),
   })
   .strict();
 export type Binding = z.infer<typeof Binding>;
 
 export const TimeReactiveLayer = z
-  .object({ ...layerBase, kind: z.literal("timeReactive"), nodes: z.array(SvgNode).max(120), bindings: z.array(Binding).min(1).max(20) })
+  .object({ ...layerBase, kind: z.literal("timeReactive"), nodes: z.array(SvgNode).max(L.nodesPerLayer), bindings: z.array(Binding).min(1).max(L.bindings) })
   .strict();
 
 export const IdleLayer = z
@@ -525,11 +591,13 @@ export const IdleLayer = z
     /** Animate every node in the scene carrying this tag... */
     target: Tag.optional(),
     /** ...or animate this layer's own top-level nodes. */
-    nodes: z.array(SvgNode).max(120).default([]),
-    motion: z.enum(["sway", "float", "twinkle", "flicker", "drift", "pulse", "travel"]),
+    nodes: z.array(SvgNode).max(L.nodesPerLayer).default([]),
+    motion: z.enum(["sway", "float", "twinkle", "flicker", "drift", "pulse", "travel", "jitter"]),
+    /** Run only while this holds (e.g. { pace: [-1, -0.2] }); motion eases back to rest when it stops. */
+    when: Condition.optional(),
     /** Degrees (sway), units (float/drift/travel), scale delta (pulse). */
     amplitude: z.number().min(-800).max(800).default(2),
-    period: z.union([z.number().positive(), Range]).default([3, 5]),
+    period: z.union([z.number().min(0.1).max(L.idlePeriod), RangeIn(0.1, L.idlePeriod)]).default([3, 5]),
     /** Fraction of targets animated (performance). */
     sample: z.number().min(0).max(1).default(1),
     /** Lowest opacity for twinkle/flicker. */
@@ -562,29 +630,29 @@ export type IdleLayer = z.infer<typeof IdleLayer>;
 
 export const Meta = z
   .object({
-    name: z.string().min(1).max(60),
-    description: z.string().max(400).default(""),
-    palette: z.array(Hex).min(1).max(16),
-    background: z.string().max(120).default("#0b0c0e"),
+    name: z.string().min(1).max(L.themeName),
+    description: z.string().max(L.description).default(""),
+    palette: z.array(Hex).min(1).max(L.palette),
+    background: Paint.default("#0b0c0e"),
     viewBox: z.tuple([z.number().min(50).max(2000), z.number().min(50).max(2000)]).default([480, 320]),
     seed: z.number().int().default(1),
   })
   .strict();
 export type Meta = z.infer<typeof Meta>;
 
-export const Milestone = z.object({ at: z.number().gt(0).lt(1), effects: z.array(Effect).max(8) }).strict();
+export const Milestone = z.object({ at: z.number().gt(0).lt(1), effects: z.array(Effect).max(L.effectsPerList) }).strict();
 
-export const Finale = z.object({ duration: z.number().min(0.5).max(5).default(2.5), effects: z.array(Effect).max(16).default([]) }).strict();
+export const Finale = z.object({ duration: z.number().min(0.5).max(L.finaleDuration).default(2.5), effects: z.array(Effect).max(L.finaleEffects).default([]) }).strict();
 
 export const ThemeConfig = z
   .object({
     version: z.literal(1).default(1),
     meta: Meta,
     defs: Defs.default({ gradients: [], filters: [] }),
-    layers: z.array(Layer).max(40),
-    onStepComplete: z.array(Effect).max(8).default([]),
-    onStepUndo: z.array(Effect).max(8).default([]),
-    milestones: z.array(Milestone).max(8).default([]),
+    layers: z.array(Layer).max(L.layers),
+    onStepComplete: z.array(Effect).max(L.effectsPerList).default([]),
+    onStepUndo: z.array(Effect).max(L.effectsPerList).default([]),
+    milestones: z.array(Milestone).max(L.milestones).default([]),
     finale: Finale.default({ duration: 2.5, effects: [] }),
   })
   .strict();

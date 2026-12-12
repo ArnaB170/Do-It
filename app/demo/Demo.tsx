@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { ProgressScene, derive, type Step, type ValidationResult } from "@/lib/scene-engine";
 import bonsai from "@/themes/bonsai.json";
 import skyline from "@/themes/night-skyline.json";
+import potion from "@/themes/potion-jar.json";
 import s from "./demo.module.css";
 
 const THEMES = [
   { id: "bonsai", name: "Bonsai", config: bonsai as unknown },
   { id: "skyline", name: "Night Skyline", config: skyline as unknown },
+  { id: "potion", name: "Potion Jar", config: potion as unknown },
 ] as const;
 type ThemeId = (typeof THEMES)[number]["id"];
 
@@ -159,7 +161,7 @@ function StepEditor({ steps, setSteps }: { steps: Step[]; setSteps: (fn: (s: Ste
         <button className={`${s.btn} ${s.primary}`} onClick={() => setSteps((s) => s.map((x) => ({ ...x, done: true })))} disabled={steps.length === 0 || done === steps.length}>Complete all</button>
         <button className={s.btn} onClick={() => setSteps((s) => s.map((x) => ({ ...x, done: false })))} disabled={done === 0}>Reset</button>
       </div>
-      <p className={s.hint}>Hover, tap or tab to a branch or building to see its step.</p>
+      <p className={s.hint}>Hover, tap or tab to a branch, building or level mark to see its step.</p>
     </div>
   );
 }
