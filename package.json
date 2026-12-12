@@ -1,35 +1,17 @@
 {
-  "name": "progress-scenes",
-  "version": "0.1.0",
+  "name": "do-it",
   "private": true,
+  "packageManager": "pnpm@10.28.0",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "typecheck": "tsc --noEmit",
-    "check:themes": "tsx scripts/check-themes.ts",
-    "gen:themes": "node scripts/gen-themes.mjs && node scripts/gen-potion.mjs && node scripts/gen-constellation.mjs",
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "@fontsource/cormorant-garamond": "^5.3.1",
-    "geist": "^1.10.0",
-    "gsap": "^3.15.1",
-    "next": "^15.5.29",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "zod": "^4.6.7"
+    "dev": "turbo run dev --filter=@do-it/web",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "check:themes": "turbo run check:themes",
+    "gen:themes": "pnpm --filter @do-it/themes gen"
   },
   "devDependencies": {
-    "@testing-library/dom": "^10.4.2",
-    "@testing-library/react": "^16.3.3",
-    "@types/node": "^22",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "@vitejs/plugin-react": "^6.3.1",
-    "jsdom": "^31.2.0",
-    "tsx": "^4.23.15",
-    "typescript": "^5",
-    "vitest": "^5.1.2"
+    "turbo": "^2.5.0",
+    "typescript": "^5.9.0"
   }
 }

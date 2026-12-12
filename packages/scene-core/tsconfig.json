@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // No DOM lib and no ambient types: using window/document/canvas/etc. is a type error here.
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src"]
+}

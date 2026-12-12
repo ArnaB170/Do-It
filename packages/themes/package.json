@@ -1,0 +1,27 @@
+{
+  "name": "@do-it/themes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Theme configs (pure JSON) for @do-it/scene-core.",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./*.json": "./*.json"
+  },
+  "scripts": {
+    "check:themes": "tsx scripts/check-themes.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "gen": "node scripts/gen-themes.mjs && node scripts/gen-potion.mjs && node scripts/gen-constellation.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@do-it/scene-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

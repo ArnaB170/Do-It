@@ -1,0 +1,33 @@
+{
+  "name": "@do-it/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@do-it/scene-core": "workspace:*",
+    "@do-it/themes": "workspace:*",
+    "@fontsource/cormorant-garamond": "^5.2.0",
+    "geist": "^1.10.0",
+    "gsap": "^3.15.1",
+    "next": "^15.5.29",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10",
+    "@testing-library/react": "^16",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "jsdom": "^27",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}
