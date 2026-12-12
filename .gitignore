@@ -3,3 +3,10 @@ node_modules
 .turbo
 *.tsbuildinfo
 next-env.d.ts
+# secrets — never commit
+.env
+.env.*
+!.env.example
+# supabase cli
+supabase/.temp
+supabase/.branches

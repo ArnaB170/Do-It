@@ -1,0 +1,16 @@
+import { THEME_IDS, type ThemeId } from "@do-it/data";
+import { themes } from "@do-it/themes";
+
+/** Display info for the built-in themes (colours are taken from each theme's palette). */
+export const THEME_META: Record<ThemeId, { name: string; blurb: string; colors: [string, string, string] }> = {
+  bonsai: { name: "Bonsai", blurb: "A tree grows a branch per step and blossoms at the end.", colors: ["#8faa84", "#e9b067", "#f0b3bf"] },
+  "night-skyline": { name: "Night Skyline", blurb: "Buildings light up one by one; fireworks when you finish.", colors: ["#17243b", "#ffd38e", "#ff9f80"] },
+  "potion-jar": { name: "Potion Jar", blurb: "Glowing liquid rises in a flask; the cork pops at 100%.", colors: ["#6d4bd1", "#38c9c0", "#ffb35c"] },
+  constellation: { name: "Constellation", blurb: "Stars ignite and link up; your task's name appears at the end.", colors: ["#0a0f26", "#aab8ff", "#c9a7ff"] },
+};
+
+export const THEME_OPTIONS = THEME_IDS.map((id) => ({ id, ...THEME_META[id] }));
+
+export function themeConfig(id: ThemeId): unknown {
+  return themes[id];
+}

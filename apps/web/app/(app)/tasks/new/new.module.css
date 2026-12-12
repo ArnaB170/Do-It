@@ -1,0 +1,29 @@
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.section { display: flex; flex-direction: column; gap: 16px; }
+.sectionHead { display: flex; justify-content: space-between; align-items: baseline; }
+.dateRow { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent;
+  color: var(--text-2); font-size: 12.5px; cursor: pointer; transition: color 120ms ease, border-color 120ms ease, transform 120ms var(--ease-out);
+}
+.chip:active { transform: scale(0.96); }
+@media (hover: hover) and (pointer: fine) { .chip:hover { color: var(--text); border-color: var(--border-strong); } }
+.addRow { display: flex; gap: 8px; }
+/* 2×2 theme options; 12px radius */
+.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 460px) { .themes { grid-template-columns: 1fr; } }
+.theme {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px; text-align: left;
+  border: 1px solid var(--border); background: var(--bg); cursor: pointer; color: inherit;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms var(--ease-out);
+}
+.theme:active { transform: scale(0.98); }
+.theme[data-active="true"] { border-color: rgba(217, 178, 111, 0.7); background: rgba(217, 178, 111, 0.06); box-shadow: inset 0 0 0 1px rgba(217, 178, 111, 0.35); }
+@media (hover: hover) and (pointer: fine) { .theme:hover:not([data-active="true"]) { border-color: var(--border-strong); } }
+.themeText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.themeName { font-size: 13.5px; font-weight: 600; }
+.themeBlurb { font-size: 12px; color: var(--text-3); line-height: 1.4; }
+.submitRow { display: flex; justify-content: flex-end; gap: 8px; }

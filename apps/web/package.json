@@ -10,14 +10,18 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@do-it/data": "workspace:*",
     "@do-it/scene-core": "workspace:*",
     "@do-it/themes": "workspace:*",
     "@fontsource/cormorant-garamond": "^5.2.0",
+    "@supabase/ssr": "^0.12.7",
+    "@supabase/supabase-js": "^2.120.0",
     "geist": "^1.10.0",
     "gsap": "^3.15.1",
     "next": "^15.5.29",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@testing-library/dom": "^10",
