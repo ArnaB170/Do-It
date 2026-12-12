@@ -10,7 +10,7 @@ import { buildSlotLayers, type SlotInfo, type SlotLayer } from "./slots";
 import { renderDefs, renderNodes, enterAttr, resolvePaint, staticTransform, toPlainText, newBudget, HIDDEN, fmtN, type RenderCtx } from "./render";
 import { LIMITS } from "./limits";
 import { SceneRuntime } from "./runtime";
-import { makeSampler, type Pt } from "./math";
+import { applySlotTransform, makeSampler, type Pt } from "./math";
 import styles from "./ProgressScene.module.css";
 
 export interface ProgressSceneProps {
@@ -22,6 +22,8 @@ export interface ProgressSceneProps {
   className?: string;
   /** Accessible name; defaults to the theme name. */
   label?: string;
+  /** Task title, available to text nodes as {{title}}. Rendered as plain text. */
+  title?: string;
   onValidation?: (result: ValidationResult) => void;
 }
 
@@ -91,7 +93,7 @@ function useGhosts(layers: Map<string, SlotLayer>) {
 
 interface Tip { key: string; x: number; y: number; labels: string[]; done: boolean[] }
 
-function SceneInner({ config, steps, deadline, now, className, label, onValidation }: ProgressSceneProps) {
+function SceneInner({ config, steps, deadline, now, className, label, title, onValidation }: ProgressSceneProps) {
   const validation = useMemo(() => validateTheme(config), [config]);
   const theme = validation.config;
   useEffect(() => { onValidation?.(validation); }, [validation, onValidation]);
@@ -166,7 +168,7 @@ function SceneInner({ config, steps, deadline, now, className, label, onValidati
   /* Render ----------------------------------------------------------- */
   const [vw, vh] = theme.meta.viewBox;
   const pct = Math.round(derived.progress * 100);
-  const ctxBase: RenderCtx = { prefix, palette: theme.meta.palette, vars: { vw, vh }, seed: theme.meta.seed, budget: newBudget(), depth: 0 };
+  const ctxBase: RenderCtx = { prefix, palette: theme.meta.palette, vars: { vw, vh }, seed: theme.meta.seed, budget: newBudget(), depth: 0, text: { title } };
   const name = toPlainText(label ?? theme.meta.name, LIMITS.themeName + 20);
   const bg = resolvePaint(theme.meta.background, theme.meta.palette, prefix, {});
 
@@ -198,7 +200,7 @@ function SceneInner({ config, steps, deadline, now, className, label, onValidati
         >
           <defs>{renderDefs(theme.defs, theme.meta.palette, prefix)}</defs>
           <g data-scene-inner="" data-ox={vw / 2} data-oy={vh / 2}>
-            {theme.layers.map((layer) => renderLayer(layer, ctxBase, slotLayers.get(layer.id), ghosts.get(layer.id), derived, showTip, hideTip))}
+            {theme.layers.map((layer) => renderLayer(layer, ctxBase, slotLayers, ghosts.get(layer.id), derived, showTip, hideTip))}
             <rect data-flash="" x={0} y={0} width={vw} height={vh} fill="#ffffff" style={HIDDEN} pointerEvents="none" />
           </g>
         </svg>
@@ -226,15 +228,18 @@ type HideTip = (key?: string) => void;
 
 function wrapLayer(layer: Layer, ctx: RenderCtx, body: ReactNode, extra?: Record<string, unknown>) {
   const opacity = "opacity" in layer && layer.opacity !== undefined ? layer.opacity : undefined;
+  const tagged = "tag" in layer && layer.tag ? { "data-tag": layer.tag } : {};
+  // (idle layers have their own `origin` setting — a bbox anchor name — which is not a layer pivot)
+  const origin = "origin" in layer && Array.isArray(layer.origin) ? { "data-ox": layer.origin[0], "data-oy": layer.origin[1] } : {};
   // Only per-step elements are interactive; decorative layers drawn above them must not swallow hover/tap.
   const g = (
-    <g key={layer.id} data-layer={layer.id} opacity={opacity} pointerEvents={layer.kind === "perStepElement" ? undefined : "none"} {...extra}>
+    <g key={layer.id} data-layer={layer.id} opacity={opacity} pointerEvents={layer.kind === "perStepElement" ? undefined : "none"} {...tagged} {...origin} {...extra}>
       {body}
     </g>
   );
   if ("visibleWhen" in layer && layer.visibleWhen !== undefined) {
     return (
-      <g key={layer.id} data-when={JSON.stringify(layer.visibleWhen)} data-enter={enterAttr(layer.enter, ctx.vars)} style={HIDDEN}>
+      <g key={layer.id} data-when={JSON.stringify(layer.visibleWhen)} data-enter={enterAttr(layer.kind === "links" ? undefined : layer.enter, ctx.vars)} style={HIDDEN}>
         {g}
       </g>
     );
@@ -242,8 +247,39 @@ function wrapLayer(layer: Layer, ctx: RenderCtx, body: ReactNode, extra?: Record
   return g;
 }
 
-function renderLayer(layer: Layer, ctx: RenderCtx, slotLayer: SlotLayer | undefined, ghosts: SlotInfo[] | undefined, derived: Derived, showTip: ShowTip, hideTip: HideTip): ReactNode {
+function renderLayer(layer: Layer, ctx: RenderCtx, slotLayers: Map<string, SlotLayer>, ghosts: SlotInfo[] | undefined, derived: Derived, showTip: ShowTip, hideTip: HideTip): ReactNode {
+  const slotLayer = slotLayers.get(layer.id);
   switch (layer.kind) {
+    case "links": {
+      // Every ordered pair (j < i) gets a link that is visible only while j and i are done and
+      // nothing between them is — so the set of visible links always follows "previous done".
+      const src = slotLayers.get(layer.of);
+      if (!src) return null;
+      const slots = src.slots.filter((x) => !x.filler);
+      const pts = slots.map((x) => applySlotTransform(x.transform, layer.anchor[0], layer.anchor[1]));
+      const links: ReactNode[] = [];
+      for (let i = 1; i < slots.length; i++) {
+        for (let j = i - 1; j >= 0; j--) {
+          const [ax, ay] = pts[j], [bx, by] = pts[i];
+          const dist = Math.hypot(bx - ax, by - ay);
+          const len = dist - layer.trim[0] - layer.trim[1];
+          if (len <= 0.5) continue;
+          const angle = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI;
+          const ux = (bx - ax) / dist, uy = (by - ay) / dist;
+          const between = slots.slice(j + 1, i).map((x) => x.key);
+          const lctx: RenderCtx = { ...ctx, vars: { ...ctx.vars, len, angle } };
+          const key = `${slots[j].key}>${slots[i].key}`;
+          links.push(
+            <g key={key} transform={`translate(${fmtN(ax + ux * layer.trim[0])} ${fmtN(ay + uy * layer.trim[0])}) rotate(${fmtN(angle)})`}>
+              <g data-when={JSON.stringify({ link: [slots[j].key, slots[i].key, between] })} data-enter={enterAttr(layer.enter, lctx.vars)} data-ox={0} data-oy={0} style={HIDDEN}>
+                {renderNodes(layer.nodes, lctx, key)}
+              </g>
+            </g>,
+          );
+        }
+      }
+      return wrapLayer(layer, ctx, links);
+    }
     case "shape":
       return wrapLayer(layer, ctx, renderNodes(layer.nodes, ctx, layer.id));
 

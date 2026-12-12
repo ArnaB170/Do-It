@@ -52,6 +52,23 @@ describe("text safety", () => {
     view.unmount();
   });
 
+  it("renders the task title in text nodes as plain text", async () => {
+    const config = JSON.parse(readFileSync("themes/constellation.json", "utf8"));
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<ProgressScene config={config} title={XSS} steps={[{ id: "a", label: "a", done: true }]} deadline={{ start: new Date(0), end: new Date(1e10) }} now={new Date(5e9)} />);
+    });
+    const text = view.container.querySelector("svg text")!;
+    expect(text.textContent).toContain("<img src=x");
+    expect(view.container.querySelector("img, script")).toBeNull();
+    view.unmount();
+    await act(async () => {
+      view = render(<ProgressScene config={config} steps={[{ id: "a", label: "a", done: true }]} deadline={{ start: new Date(0), end: new Date(1e10) }} now={new Date(5e9)} />);
+    });
+    expect(view.container.querySelector("svg text")!.textContent).toBe("Your Constellation");
+    view.unmount();
+  });
+
   it("toPlainText strips control and bidi-override characters and caps length", () => {
     expect(toPlainText("a\u0000b\u202Ec\nd")).toBe("a b c d");
     expect(toPlainText("x".repeat(500))).toHaveLength(200);

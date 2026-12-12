@@ -36,7 +36,8 @@ export function buildSlotLayers(theme: ThemeConfig, steps: (Pick<StepInfo, "id" 
     const assign = assignSteps(steps.length, n, layer.distribute);
     const w = (i: number) => { const x = steps[i].weight; return typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 1; };
     const slotWeights = assign.map((idx) => idx.reduce((a, i) => a + w(i), 0));
-    const placed = computeLayout(layer.layout, n, seed, lh, slotWeights);
+    const keys = assign.map((idx, j) => (idx.length ? steps[idx[0]].id : `filler${j}`));
+    const placed = computeLayout(layer.layout, n, seed, lh, slotWeights, keys);
     const slots: SlotInfo[] = placed.map((p, j) => {
       const idx = assign[j];
       const own = idx.map((i) => steps[i]);

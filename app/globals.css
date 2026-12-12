@@ -14,6 +14,7 @@
   --bad: #e08a78;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
+  --ps-font-serif: "Cormorant Garamond", "Iowan Old Style", Georgia, serif;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }

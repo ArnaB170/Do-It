@@ -42,3 +42,34 @@ describe("generic primitives added for Potion Jar", () => {
     expect(r.issues.join()).toMatch(/confine/);
   });
 });
+
+describe("generic primitives added for Constellation", () => {
+  it("validates text placeholders", () => {
+    const ok = validateTheme({ meta, layers: [{ id: "t", kind: "shape", nodes: [{ type: "text", text: "{{title|Your Constellation}}" }] }] });
+    expect(ok.issues).toEqual([]);
+    for (const text of ["{{constructor}}", "{w}", "{{title}", "<b>{{ x }}</b>"]) {
+      const bad = validateTheme({ meta, layers: [{ id: "t", kind: "shape", nodes: [{ type: "text", text }] }] });
+      expect(bad.config.layers, text).toHaveLength(0);
+    }
+  });
+
+  it("drops a links layer that does not point at a perStepElement layer", () => {
+    const r = validateTheme({ meta, layers: [{ id: "l", kind: "links", of: "nope", nodes: [{ type: "line", x1: 0, y1: 0, x2: "len", y2: 0 }] }] });
+    expect(r.config.layers).toHaveLength(0);
+    expect(r.issues.join()).toMatch(/links layer dropped/);
+  });
+
+  it("accepts ripple effects, draw enters and layer tag/origin", () => {
+    const r = validateTheme({
+      meta,
+      layers: [
+        { id: "s", kind: "perStepElement", tag: "group1", origin: [10, 10], layout: { type: "scatter", area: [0, 0, 100, 100], keyBy: "step" }, element: { nodes: [{ type: "circle", r: 2, tag: "ripple" }] } },
+        { id: "l", kind: "links", of: "s", tag: "group1", origin: [10, 10], nodes: [{ type: "line", x1: 0, y1: 0, x2: "len", y2: 0 }], enter: { type: "draw", delay: 0.4 } },
+      ],
+      onStepComplete: [{ type: "ripple" }],
+      finale: { effects: [{ type: "pulse", target: "group1" }] },
+    });
+    expect(r.issues).toEqual([]);
+    expect(r.config.layers).toHaveLength(2);
+  });
+});

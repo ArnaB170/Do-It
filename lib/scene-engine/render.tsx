@@ -24,6 +24,23 @@ export interface RenderCtx {
   budget?: { left: number; warned: boolean };
   /** Group nesting depth. */
   depth?: number;
+  /** Values for {{placeholders}} in text nodes. */
+  text?: Partial<Record<"title", string>>;
+}
+
+export const FONT_STACKS = {
+  serif: 'var(--ps-font-serif, "Cormorant Garamond", "Cormorant", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif)',
+  sans: "var(--ps-font-sans, var(--font-geist-sans, system-ui, sans-serif))",
+  mono: "var(--ps-font-mono, var(--font-geist-mono, ui-monospace, monospace))",
+} as const;
+
+/** Fills {{name}} / {{name|fallback}} from ctx.text; the result is plain text. */
+export function fillText(template: string, values: RenderCtx["text"]): string {
+  return template.replace(/\{\{\s*([a-zA-Z]+)\s*(?:\|([^{}|]*))?\}\}/g, (_, name: string, fallback?: string) => {
+    const v = values?.[name as "title"];
+    const clean = v ? toPlainText(v, LIMITS.textLength) : "";
+    return clean || (fallback ?? "").trim();
+  });
 }
 
 export const newBudget = () => ({ left: LIMITS.renderedNodes, warned: false });
@@ -146,6 +163,26 @@ function renderOne(n: SvgNode, ctx: RenderCtx, key: string): ReactNode {
     case "polygon": el = createElement("polygon", { ...a, points: interp(n.points, v) }); break;
     case "line": el = createElement("line", { ...a, x1: num(n.x1, v), y1: num(n.y1, v), x2: num(n.x2, v), y2: num(n.y2, v) }); break;
     case "group": el = createElement("g", a as SVGProps<SVGGElement>, ...renderNodes(n.children, innerCtx, key)); break;
+    case "text": {
+      const content = toPlainText(fillText(n.text, ctx.text), LIMITS.textLength);
+      el = createElement(
+        "text",
+        {
+          ...a,
+          x: num(n.x, v),
+          y: num(n.y, v),
+          fontSize: Math.max(1, num(n.size, v, 12)),
+          fontFamily: FONT_STACKS[n.font ?? "sans"],
+          fontWeight: n.weight,
+          fontStyle: n.italic ? "italic" : undefined,
+          letterSpacing: n.letterSpacing,
+          textAnchor: n.anchor ?? "middle",
+          dominantBaseline: "middle",
+        },
+        content,
+      );
+      break;
+    }
   }
 
   if (n.visibleWhen !== undefined) {

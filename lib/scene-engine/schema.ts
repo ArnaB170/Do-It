@@ -9,6 +9,13 @@ import { z } from "zod";
 import { LIMITS as L } from "./limits";
 import { checkExpr, checkInterpolated, stripInterpolations } from "./expr";
 
+/** Text placeholders: only {{name}} or {{name|fallback}} with a known name; no other braces. */
+export const TEXT_VARS = ["title"] as const;
+const textCheck = (s: string, ctx: z.RefinementCtx) => {
+  const rest = s.replace(/\{\{\s*([a-zA-Z]+)\s*(\|[^{}|]*)?\}\}/g, (_, name: string) => ((TEXT_VARS as readonly string[]).includes(name) ? "" : "\u0000"));
+  if (rest.includes("\u0000")) ctx.addIssue({ code: "custom", message: `unknown text placeholder (allowed: ${TEXT_VARS.map((v) => `{{${v}}}`).join(", ")})` });
+  else if (/[{}]/.test(rest)) ctx.addIssue({ code: "custom", message: "braces are only allowed as {{placeholder}}" });
+};
 const exprCheck = (s: string, ctx: z.RefinementCtx) => {
   const e = checkExpr(s);
   if (e) ctx.addIssue({ code: "custom", message: `invalid expression: ${e}` });
@@ -82,7 +89,8 @@ export type Condition = z.infer<typeof Condition>;
 /** How a node appears when its condition becomes true. Exit is always the reverse (never a snap). */
 export const Enter = z
   .object({
-    type: z.enum(["fade", "pop", "grow", "rise", "none"]).default("fade"),
+    /** draw: stretches along local +x from `origin` (scaleX 0 → 1), e.g. a line drawing itself. */
+    type: z.enum(["fade", "pop", "grow", "rise", "draw", "none"]).default("fade"),
     duration: z.number().min(0).max(L.enterDuration).optional(),
     delay: Num.optional(),
     ease: EaseName.optional(),
@@ -155,6 +163,18 @@ export type SvgNode =
   | (NodeCommon & { type: "ellipse"; cx?: Num; cy?: Num; rx: Num; ry: Num })
   | (NodeCommon & { type: "polygon"; points: string })
   | (NodeCommon & { type: "line"; x1: Num; y1: Num; x2: Num; y2: Num })
+  | (NodeCommon & {
+      type: "text";
+      text: string;
+      x?: Num;
+      y?: Num;
+      size?: Num;
+      font?: "serif" | "sans" | "mono";
+      weight?: number;
+      italic?: boolean;
+      letterSpacing?: number;
+      anchor?: "start" | "middle" | "end";
+    })
   | (NodeCommon & { type: "group"; children: SvgNode[] });
 
 export const SvgNode: z.ZodType<SvgNode> = z.lazy(() =>
@@ -165,6 +185,23 @@ export const SvgNode: z.ZodType<SvgNode> = z.lazy(() =>
     z.object({ ...nodeCommon, type: z.literal("ellipse"), cx: Num.optional(), cy: Num.optional(), rx: Num, ry: Num }).strict(),
     z.object({ ...nodeCommon, type: z.literal("polygon"), points: z.string().min(1).max(L.polygonPoints).superRefine(interpCheck(POINTS_CHARS, "points")) }).strict(),
     z.object({ ...nodeCommon, type: z.literal("line"), x1: Num, y1: Num, x2: Num, y2: Num }).strict(),
+    z
+      .object({
+        ...nodeCommon,
+        type: z.literal("text"),
+        /** Plain text. `{{title}}` or `{{title|Fallback}}` inserts the task title passed to <ProgressScene title>. */
+        text: z.string().min(1).max(L.textLength).superRefine(textCheck),
+        x: Num.optional(),
+        y: Num.optional(),
+        size: Num.optional(),
+        font: z.enum(["serif", "sans", "mono"]).optional(),
+        weight: z.number().int().min(100).max(900).optional(),
+        italic: z.boolean().optional(),
+        /** Extra space between letters, in scene units. */
+        letterSpacing: z.number().min(-5).max(40).optional(),
+        anchor: z.enum(["start", "middle", "end"]).optional(),
+      })
+      .strict(),
     z.object({ ...nodeCommon, type: z.literal("group"), children: z.array(SvgNode).max(L.groupChildren) }).strict(),
   ]),
 ) as z.ZodType<SvgNode>;
@@ -267,6 +304,8 @@ export const LayoutRule = z.discriminatedUnion("type", [
       area: Box,
       shape: z.enum(["rect", "ellipse"]).default("rect"),
       minDistance: z.number().min(0).optional(),
+      /** index: point i depends on slot index. step: each point is seeded by its step id, so a step keeps its place when other steps are added, removed or reordered. */
+      keyBy: z.enum(["index", "step"]).default("index"),
       scale: Range.default([1, 1]),
       rotate: Range.default([0, 0]),
     })
@@ -399,6 +438,18 @@ export const Effect = z.discriminatedUnion("type", [
   z
     .object({
       ...effectBase,
+      type: z.literal("ripple"),
+      target: EffectTarget.default("element"),
+      /** Nodes with this tag inside the target expand and fade (a ring pulsing outward). They start invisible. */
+      tag: Tag.default("ripple"),
+      scale: z.number().min(1).max(10).default(2.6),
+      peak: z.number().min(0).max(1).default(0.8),
+      duration: Dur(1.2),
+    })
+    .strict(),
+  z
+    .object({
+      ...effectBase,
       type: z.literal("flash"),
       color: Paint.default("#ffffff"),
       peak: z.number().min(0).max(1).default(0.2),
@@ -451,6 +502,10 @@ export type Emitter = z.infer<typeof Emitter>;
 
 const layerBase = {
   id: Id,
+  /** Tag on the whole layer group, so effects and idle layers can target a layer (e.g. pulse two layers together). */
+  tag: Tag.optional(),
+  /** Pivot for layer-level pulse/idle/bindings, in scene units. Give layers you pulse together the same origin. */
+  origin: z.tuple([Coord, Coord]).optional(),
   opacity: z.number().min(0).max(1).optional(),
   visibleWhen: Condition.optional(),
   enter: Enter.optional(),
@@ -556,7 +611,7 @@ export const ParticlesLayer = z
       .object({
         /** Particles per second, or a rate that follows a driver: { driver, range: [rateAt0, rateAt1] } (driver value clamped to 0–1). */
         rate: z.union([
-          z.number().min(0.1).max(L.continuousRate),
+          z.number().min(0.01).max(L.continuousRate),
           z.object({ driver: Driver.default("progress"), range: RangeIn(0, L.continuousRate) }).strict(),
         ]),
         when: Condition,
@@ -606,6 +661,28 @@ export const IdleLayer = z
   })
   .strict();
 
+export const LinksLayer = z
+  .object({
+    ...layerBase,
+    kind: z.literal("links"),
+    /** Id of the perStepElement layer whose elements are connected. */
+    of: Id,
+    /**
+     * previousDone: each done element links to the nearest done element before it (in step order).
+     * A link appears/disappears as steps are ticked; untick a middle step and its neighbours re-link.
+     */
+    rule: z.enum(["previousDone"]).default("previousDone"),
+    /** Element-local point the link attaches to on both ends. */
+    anchor: z.tuple([z.number(), z.number()]).default([0, 0]),
+    /** Gap left at the start and end of each link, in scene units (so lines stop short of stars). */
+    trim: z.tuple([z.number().min(0).max(200), z.number().min(0).max(200)]).default([0, 0]),
+    /** One link, drawn from (0,0) along +x to (len,0). Variables: len, angle. */
+    nodes: z.array(SvgNode).min(1).max(12),
+    /** How each link appears; reverse on exit. */
+    enter: Enter.default({ type: "draw" }),
+  })
+  .strict();
+
 export const Layer = z.discriminatedUnion("kind", [
   ShapeLayer,
   PerStepElementLayer,
@@ -614,7 +691,9 @@ export const Layer = z.discriminatedUnion("kind", [
   ParticlesLayer,
   TimeReactiveLayer,
   IdleLayer,
+  LinksLayer,
 ]);
+export type LinksLayer = z.infer<typeof LinksLayer>;
 export type Layer = z.infer<typeof Layer>;
 export type ShapeLayer = z.infer<typeof ShapeLayer>;
 export type PerStepElementLayer = z.infer<typeof PerStepElementLayer>;

@@ -5,9 +5,9 @@ Animated progress visuals for a task app. Every theme is **pure JSON** (`ThemeCo
 ```
 lib/scene-engine/   engine: schema.ts (Zod + types), validate.ts, derive.ts, layouts.ts, cells.ts,
                     expr.ts, render.tsx, runtime.ts (GSAP), particles.ts (canvas), ProgressScene.tsx
-themes/             bonsai.json, night-skyline.json, potion-jar.json
+themes/             bonsai.json, night-skyline.json, potion-jar.json, constellation.json
 app/demo/           demo page (/demo)
-scripts/            check-themes.ts (validate every theme), gen-themes.mjs / gen-potion.mjs (authoring aids for the demo themes)
+scripts/            check-themes.ts (validate every theme), gen-*.mjs (authoring aids for the demo themes)
 ```
 
 ```bash
@@ -30,6 +30,7 @@ import bonsai from "@/themes/bonsai.json";
   steps={[{ id: "a", label: "Draft", done: true, weight: 2 }, …]}
   deadline={{ start: new Date(…), end: new Date(…) }}
   now={new Date()}                                   // pass a simulated date to preview time
+  title="Launch the portfolio"                       // optional; text nodes can show it as {{title}}
   onValidation={(r) => console.log(r.issues)}        // optional
 />
 ```
@@ -149,7 +150,7 @@ Conditions are re-evaluated on every update. When one flips, the node plays its 
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `type` | `"fade" \| "pop" \| "grow" \| "rise" \| "none"` | `"fade"` | `pop`/`grow` scale about `origin`; `rise` moves up while fading in |
+| `type` | `"fade" \| "pop" \| "grow" \| "rise" \| "draw" \| "none"` | `"fade"` | `pop`/`grow` scale about `origin`; `rise` moves up while fading in; `draw` stretches along local +x from `origin` (scaleX 0→1), so a line drawn from (0,0) along +x draws itself and retracts on exit |
 | `duration` | s | fade .4, pop .5, grow .75, rise .5 | Exit runs at about 60% of this |
 | `delay` | Num (s) | 0 | Expressions allowed (`"0.15+r*0.6"` staggers per slot) |
 | `ease` | `smooth \| snappy \| spring \| soft \| linear \| bounce` | pop: `spring`, others `smooth` | |
@@ -203,6 +204,9 @@ A node is drawn by every layer that has `nodes`. Types and their geometry fields
 | `polygon` | `points` (string; braces allowed) |
 | `line` | `x1`, `y1`, `x2`, `y2` |
 | `group` | `children: SvgNode[]` |
+| `text` | `text` (string, ≤120 chars), `x`=0, `y`=0, `size`=12, `font` (`serif` \| `sans` \| `mono`, default `sans`), `weight` (100–900), `italic`, `letterSpacing` (scene units), `anchor` (`start` \| `middle` \| `end`, default `middle`; vertically centred on `y`) |
+
+**Text.** `text` is plain text. The only placeholder is `{{title}}` (the `title` prop), or `{{title|Fallback}}` with a fallback for when no title is given. Any other braces are a validation error. The result is rendered as an SVG text node (never HTML), with control characters stripped. Font stacks come from the CSS variables `--ps-font-serif`, `--ps-font-sans` and `--ps-font-mono`. The demo loads Cormorant Garamond for serif.
 
 Fields common to every node:
 
@@ -224,7 +228,10 @@ Fields common to every node:
 
 ### 5.2 Layer kinds
 
-Every layer has an `id` (a letter, then letters, digits, `_` or `-`; unique) and a `kind`. Except for `particles` and `idle`, layers also take `opacity` (0–1), `visibleWhen` and `enter`, which apply to the whole layer.
+Every layer has an `id` (a letter, then letters, digits, `_` or `-`; unique) and a `kind`. Except for `particles` and `idle`, layers also take:
+- `opacity` (0–1), `visibleWhen` and `enter`, which apply to the whole layer (for `links`, `enter` is per link);
+- `tag`: a tag on the layer group, so effects and idle layers can target a whole layer (e.g. `pulse` the stars and their lines together);
+- `origin`: `[x, y]`, the scene-unit pivot for layer-level pulse, idle or bindings. Give layers you pulse together the same origin.
 
 #### `shape`: static artwork
 `{ "kind": "shape", "nodes": SvgNode[] }`. Use it for sky, ground, pot and trunk. Nodes inside may still use `visibleWhen`, `tag`, `repeat`, and so on.
@@ -253,7 +260,7 @@ Inside the template, nodes can use slot states (`"undone"`, `"started"`, `"done"
 |---|---|---|---|
 | `tree` | `spine: [[x,y]…]` (trunk centre line, bottom→top), `tRange [.18,.92]`, `elevation [8,40]` (deg, bottom→top), `length [70,40]` (bottom→top), `lengthJitter .12`, `angleJitter 6`, `trunkWidth [10,4]`, `startSide "left"` | anchors spread evenly along the spine. Sides alternate. Anchors sit on the trunk edge. | Draw the branch pointing **right (+x) from (0,0) at unit length 100**, curving up (−y). The engine rotates it, scales it by `len/100`, and mirrors left branches. Use `rotate: "-rot"` on parts that must stay level (foliage pads). |
 | `grid` | `area [x,y,w,h]`, `columns "auto"\|n`, `gap 4`, `rowGap`, `widthJitter 0`, `height [min,max]` | `"auto"`: one bottom-aligned row with random widths and heights (skyline, shelf). A number: a uniform grid, top-down. | Local (0,0) is the box's top-left. Use `w`, `h`. |
-| `scatter` | `area [x,y,w,h]`, `shape "rect"\|"ellipse"`, `minDistance`, `scale [1,1]`, `rotate [0,0]` | well-spaced random points. Earlier slots never move when steps are added. | Local (0,0) is the point. |
+| `scatter` | `area [x,y,w,h]`, `shape "rect"\|"ellipse"`, `minDistance`, `keyBy "index"\|"step"`, `scale [1,1]`, `rotate [0,0]` | well-spaced random points; keep them off the edges by insetting `area`. `index`: point *i* depends on the slot index, and earlier slots never move when steps are added. `step`: a fixed pool of points at least `minDistance` apart is built from the seed; each step hashes its id to a pool point (earlier steps win collisions). A step keeps its position across reloads and when steps are added, and in tests over 97% of positions survive removing a step at 16 steps (100% at 6). Slot randoms (`r`…) are also keyed by step id. | Local (0,0) is the point. |
 | `path` | `points [[x,y]…]`, `smooth true`, `orient false`, `spacing "even"\|"ends"\|"cumulative"` | `even`: (i+½)/n along the path. `ends`: first and last slot on the endpoints. `cumulative`: at (Σ weight of slots 0…i) ÷ Σ weight, i.e. where progress lands when that step is done. Use a straight path from the fill level at progress 0 to the level at 1 and the marks line up with a `fill`. | Local (0,0) is the point. With `orient: true`, +x follows the tangent. |
 
 **Cells** (`element.cells`): windows on a building, leaves on a branch, coins in a jar.
@@ -299,10 +306,19 @@ Inside the template, nodes can use slot states (`"undone"`, `"started"`, `"done"
 | `duration` | .8 | Tween when the driver changes |
 | `ease` | ease-in-out | `smooth snappy spring soft linear bounce`, e.g. `smooth` for a pop that slows down as it rolls to a stop |
 
+#### `links`: lines that connect per-step elements
+`{ "kind": "links", "of": "<perStepElement layer id>", "rule": "previousDone", "anchor": [0,0], "trim": [0,0], "nodes": [...], "enter": { "type": "draw" } }`
+
+Each done element links to the **nearest done element before it in step order**. Untick a middle step and its two links retract while a link from its neighbours draws in. Every link is a static node with its own condition, so links appear and disappear with their `enter` transition (and its reverse); nothing snaps.
+- `nodes`: one link, drawn from (0,0) along +x to (`len`,0). Variables are `len` (link length after trim) and `angle`. A `visibleWhen: "finale"` group inside can brighten every link at 100%.
+- `anchor`: element-local attachment point. `trim`: gap at the start and end in scene units (stop short of the stars).
+- `enter`: per-link transition. Default `draw` (the line draws from the previous element to the new one; delay it so the element ignites first).
+- Cost: one hidden link per ordered pair, so at most 276 at 24 slots.
+
 #### `particles`: a canvas emitter
 `{ "kind": "particles", "id": "...", "emitter": Emitter, "continuous"?: { rate, when: Condition, area: [x,y,w,h] } }`
 
-`rate` is particles per second, or `{ driver: "progress" | "timeUsed" | "pace", range: [rateAt0, rateAt1] }` for a rate that follows a driver (driver clamped to 0–1). Example: bubbles that thicken as progress grows.
+`rate` is particles per second (0.01–60; 0.06 ≈ one every 16 s, good for a rare shooting star), or `{ driver: "progress" | "timeUsed" | "pace", range: [rateAt0, rateAt1] }` for a rate that follows a driver (driver clamped to 0–1). Example: bubbles that thicken as progress grows.
 
 An emitter fires when an effect references its id (bursts). With `continuous`, it also emits `rate` particles per second at random points in `area` while `when` holds (e.g. falling petals during the finale, dust motes in daylight).
 
@@ -366,6 +382,7 @@ Effects run from `onStepComplete`, `onStepUndo`, `milestones` and `finale`. Each
 | `pulse` | `target "element" \| "scene" \| tag`, `scale 1.06`, `duration .45` | Scale up, then spring back (about the element's `pivot`) |
 | `bounce` | `target`, `amount .12`, `duration .55` | Squash and stretch about the pivot |
 | `glow` | `target "element" \| "scene" \| tag`, `tag "glow"`, `peak 1`, `duration .9` | `element`/`scene`: flashes nodes with `tag` inside the target. A tag as `target`: flashes the nodes with that tag. Flashed nodes start invisible automatically. |
+| `ripple` | `target "element" \| tag`, `tag "ripple"`, `scale 2.6`, `peak .8`, `duration 1.2` | Nodes with `tag` inside the target (or the nodes with the target tag) start at opacity `peak` and expand to `scale` while fading out: a ring pulsing outward. They start invisible. |
 | `flash` | `color "#ffffff"`, `peak .2`, `duration .6` | A full-scene light flash |
 
 - **onStepComplete:** fires per completed step. If several steps complete at once, their effects stagger by 90 ms, up to 10.
@@ -391,6 +408,14 @@ Effects run from `onStepComplete`, `onStepUndo`, `milestones` and `finale`. Each
 - **Time-reactive:** the candle shrinks (`scaleY`) as `timeUsed` grows, while the flame and its light move down with it and the flame gets smaller. When `pace < −0.2`, the flame `jitter`s and flickers (idle `when`).
 - **Milestone (50%):** a teal tint fades into the liquid and the glow brightens.
 - **Finale:** the liquid blazes, the cork pops along an arc and rolls on the table (a `pathFollower` driven by progress 0.995→1), sparkles burst from the neck, and vapour keeps rising.
+
+**Constellation** (minimal):
+- **Stars:** step stars come from a `scatter` layout with `keyBy: "step"`, inset from the edges and at least 54 units apart. Unfinished stars are a dim dot.
+- **Per step:** completing a step makes the star `grow` in with a halo and glints, a `ripple` ring pulses outward and a few sparks appear, then a `links` line `draw`s from the previous done star. Unticking reverses all of it.
+- **Idle:** background stars twinkle slowly, the nebula drifts, and a rare shooting star (`streak` particle at 0.06 per second) crosses the sky.
+- **Milestone (50%):** a pink and violet nebula fades in.
+- **Finale:** every link brightens, the stars and links layers (`tag: "constellation"`, shared `origin`) pulse once, and `{{title|Your Constellation}}` rises in serif text.
+- **Time-reactive:** blue, then purple, then an orange horizon fade in by `timeUsed`. A second set driven by `pace` brings dawn forward and dims the background stars when you are behind.
 
 ---
 
@@ -456,6 +481,6 @@ Oversized **numbers are clamped** to the maximum and oversized **lists are trunc
 | Palette / gradients / stops / filters | 16 / 40 / 12 / 10 |
 | Polyline points (spine, path, follower) | 60 |
 | Path data / polygon points / expression / paint | 8 000 / 4 000 / 240 / 160 characters |
-| Theme name / description / step label | 60 / 400 / 200 characters |
+| Theme name / description / step label / text node | 60 / 400 / 200 / 120 characters |
 | Coordinates (points, boxes) / any number | ±10 000 / ±100 000 |
 | `onDeath` chains | must not loop (a loop is broken with a warning) |

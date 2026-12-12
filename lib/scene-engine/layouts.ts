@@ -1,6 +1,6 @@
 /** Layout rules: where each per-step element (slot) goes. Pure functions of (rule, slotCount, seed). */
 import type { LayoutRule } from "./schema";
-import { clamp, lerp, makeSampler, mulberry32, rand, type Pt, type SlotTransform } from "./math";
+import { clamp, hashStr, lerp, makeSampler, mulberry32, rand, type Pt, type SlotTransform } from "./math";
 import type { Vars } from "./expr";
 
 export interface LayoutSlot {
@@ -10,7 +10,7 @@ export interface LayoutSlot {
   vars: Vars;
 }
 
-export function computeLayout(rule: LayoutRule, n: number, seed: number, layerHash: number, weights?: number[]): LayoutSlot[] {
+export function computeLayout(rule: LayoutRule, n: number, seed: number, layerHash: number, weights?: number[], keys?: string[]): LayoutSlot[] {
   const r = (i: number, k: number) => rand(seed, layerHash, i, k);
   const base = (i: number): Vars => ({ i, n, r: r(i, 1), r2: r(i, 2), r3: r(i, 3), t: 0, w: 0, h: 0, len: 100, side: 1, depth: 0 });
   const out: LayoutSlot[] = [];
@@ -80,6 +80,55 @@ export function computeLayout(rule: LayoutRule, n: number, seed: number, layerHa
         }
       };
       const pts: Pt[] = [];
+      if (rule.keyBy === "step" && keys) {
+        // A fixed pool of well-spaced points (best-candidate; point k never depends on the pool size
+        // or on the steps). Each step hashes to a pool index and probes forward to the first free
+        // point, earlier steps first. A step keeps its point across reloads and when steps are added;
+        // it can only move if it had collided with a removed or reordered step.
+        // Pool points are at least minDistance apart (Poisson-disc style), so spacing never depends on
+        // which steps exist. If the area cannot hold enough, the rest are best-effort spaced.
+        const MAX_POOL = 64;
+        const pool: Pt[] = [];
+        const minD = rule.minDistance ?? 0;
+        for (let tries = 0; tries < 3000 && pool.length < MAX_POOL; tries++) {
+          const cand = pick();
+          if (pool.every((p) => Math.hypot(p[0] - cand[0], p[1] - cand[1]) >= minD)) pool.push(cand);
+        }
+        while (pool.length < Math.max(n, 1)) {
+          let best: Pt = pick(), bestD = -1;
+          for (let c = 0; c < 24; c++) {
+            const cand = c === 0 ? best : pick();
+            const d = pool.reduce((m, p) => Math.min(m, Math.hypot(p[0] - cand[0], p[1] - cand[1])), Infinity);
+            if (d > bestD) { best = cand; bestD = d; }
+          }
+          pool.push(best);
+        }
+        const POOL = pool.length;
+        const taken = new Set<number>();
+        const placed = new Map<number, Pt>();
+        // Earlier steps have priority, so appending a step never moves existing ones.
+        for (let i = 0; i < n; i++) {
+          const h = hashStr(`${seed}:${keys[i] ?? i}`);
+          let pick2 = -1;
+          for (let step = 0; step < POOL; step++) {
+            const k = (h + step) % POOL;
+            if (taken.has(k)) continue;
+            pick2 = k;
+            break;
+          }
+          if (pick2 < 0) pick2 = Array.from({ length: POOL }, (_, k) => k).find((k) => !taken.has(k)) ?? 0;
+          taken.add(pick2);
+          placed.set(i, pool[pick2]);
+        }
+        for (let i = 0; i < n; i++) {
+          const p = placed.get(i)!;
+          const v = base(i);
+          const kh = hashStr(keys[i] ?? String(i));
+          v.r = rand(seed, kh, 1); v.r2 = rand(seed, kh, 2); v.r3 = rand(seed, kh, 3);
+          out.push({ index: i, transform: { x: p[0], y: p[1], rotate: lerp(rule.rotate[0], rule.rotate[1], v.r2), scale: lerp(rule.scale[0], rule.scale[1], v.r), flip: 1 }, vars: { ...v, t: n === 1 ? 0.5 : i / (n - 1) } });
+        }
+        return out;
+      }
       for (let i = 0; i < n; i++) {
         let best: Pt = pick(), bestD = -1;
         for (let c = 0; c < 12; c++) {

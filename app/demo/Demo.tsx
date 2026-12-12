@@ -5,12 +5,14 @@ import { ProgressScene, derive, type Step, type ValidationResult } from "@/lib/s
 import bonsai from "@/themes/bonsai.json";
 import skyline from "@/themes/night-skyline.json";
 import potion from "@/themes/potion-jar.json";
+import constellation from "@/themes/constellation.json";
 import s from "./demo.module.css";
 
 const THEMES = [
   { id: "bonsai", name: "Bonsai", config: bonsai as unknown },
   { id: "skyline", name: "Night Skyline", config: skyline as unknown },
   { id: "potion", name: "Potion Jar", config: potion as unknown },
+  { id: "constellation", name: "Constellation", config: constellation as unknown },
 ] as const;
 type ThemeId = (typeof THEMES)[number]["id"];
 
@@ -35,6 +37,7 @@ export default function Demo() {
   const [themeId, setThemeId] = useState<ThemeId>("bonsai");
   const [edited, setEdited] = useState<Partial<Record<ThemeId, unknown>>>({});
   const [steps, setSteps] = useState<Step[]>(INITIAL_STEPS);
+  const [title, setTitle] = useState("Launch the portfolio");
   const [t, setT] = useState(0.38);
   const [width, setWidth] = useState<"fluid" | "320">("fluid");
   const [validation, setValidation] = useState<ValidationResult | null>(null);
@@ -65,7 +68,7 @@ export default function Demo() {
       <div className={s.grid}>
         <section className={s.stage} aria-label="Scene preview">
           <div className={s.sceneFrame} data-width={width}>
-            <ProgressScene config={config} steps={steps} deadline={DEADLINE} now={now} onValidation={setValidation} className={s.scene} />
+            <ProgressScene config={config} title={title} steps={steps} deadline={DEADLINE} now={now} onValidation={setValidation} className={s.scene} />
           </div>
 
           <div className={s.stageBar}>
@@ -91,7 +94,7 @@ export default function Demo() {
         </section>
 
         <aside className={s.side}>
-          <StepEditor steps={steps} setSteps={setSteps} />
+          <StepEditor steps={steps} setSteps={setSteps} title={title} setTitle={setTitle} />
         </aside>
       </div>
 
@@ -110,7 +113,7 @@ export default function Demo() {
 
 /* ------------------------------------------------------------------ */
 
-function StepEditor({ steps, setSteps }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void }) {
+function StepEditor({ steps, setSteps, title, setTitle }: { steps: Step[]; setSteps: (fn: (s: Step[]) => Step[]) => void; title: string; setTitle: (t: string) => void }) {
   const [draft, setDraft] = useState("");
   const done = steps.filter((x) => x.done).length;
   const add = () => {
@@ -123,6 +126,10 @@ function StepEditor({ steps, setSteps }: { steps: Step[]; setSteps: (fn: (s: Ste
 
   return (
     <div className={s.card}>
+      <label className={s.titleField}>
+        <span className={s.fieldLabel}>Task</span>
+        <input className={s.addInput} value={title} placeholder="Untitled task" maxLength={80} onChange={(e) => setTitle(e.target.value)} />
+      </label>
       <div className={s.cardHead}>
         <h2 className={s.h2}>Steps</h2>
         <span className={s.count}>{done}/{steps.length}</span>
@@ -161,7 +168,7 @@ function StepEditor({ steps, setSteps }: { steps: Step[]; setSteps: (fn: (s: Ste
         <button className={`${s.btn} ${s.primary}`} onClick={() => setSteps((s) => s.map((x) => ({ ...x, done: true })))} disabled={steps.length === 0 || done === steps.length}>Complete all</button>
         <button className={s.btn} onClick={() => setSteps((s) => s.map((x) => ({ ...x, done: false })))} disabled={done === 0}>Reset</button>
       </div>
-      <p className={s.hint}>Hover, tap or tab to a branch, building or level mark to see its step.</p>
+      <p className={s.hint}>Hover, tap or tab to a branch, building, level mark or star to see its step.</p>
     </div>
   );
 }

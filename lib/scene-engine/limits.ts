@@ -50,6 +50,7 @@ export const LIMITS = {
   themeName: 60,
   description: 400,
   stepLabel: 200,
+  textLength: 120,
   /* numbers */
   coordinate: 10_000,
   absValue: 100_000,

@@ -13,7 +13,7 @@
  */
 import gsap from "gsap";
 import type { Binding, Condition, EaseName, Effect, IdleLayer, ThemeConfig, FillLayer, PathFollowerLayer, ParticlesLayer, Enter } from "./schema";
-import { evaluateCondition, type Derived, type SlotRuntimeState } from "./derive";
+import { evaluateCondition, slotMatches, type Derived, type SlotRuntimeState } from "./derive";
 import { clamp, invLerp, lerp, makeSampler, mixColor, type PathSampler, type Pt } from "./math";
 import { ParticleSystem } from "./particles";
 import { resolvePaint } from "./render";
@@ -43,11 +43,12 @@ const ENTER_DEFAULTS: Record<string, { duration: number; ease: EaseName }> = {
   pop: { duration: 0.5, ease: "spring" },
   grow: { duration: 0.75, ease: "smooth" },
   rise: { duration: 0.5, ease: "smooth" },
+  draw: { duration: 0.8, ease: "smooth" },
   none: { duration: 0, ease: "linear" },
 };
 
 const f3 = (n: number) => (Math.round(n * 1000) / 1000).toString();
-type WhenCond = Condition | { step: string };
+type WhenCond = Condition | { step: string } | { link: [string, string, string[]] };
 
 export class SceneRuntime {
   private states = new Map<Element, TState>();
@@ -92,7 +93,7 @@ export class SceneRuntime {
     this.glowTags = Array.from(
       new Set(
         all
-          .filter((e): e is Extract<Effect, { type: "glow" }> => e.type === "glow")
+          .filter((e): e is Extract<Effect, { type: "glow" | "ripple" }> => e.type === "glow" || e.type === "ripple")
           .flatMap((e) => (e.target === "element" || e.target === "scene" ? [e.tag] : [e.target])),
       ),
     );
@@ -380,6 +381,11 @@ export class SceneRuntime {
       let visible: boolean;
       if (el.closest("[data-exiting]")) visible = false;
       else if (typeof c === "object" && "step" in c) visible = !!derived.stepDone[c.step];
+      else if (typeof c === "object" && "link" in c) {
+        const [a, b, between] = c.link;
+        const done = (k: string) => slotMatches("done", slots.get(k));
+        visible = done(a) && done(b) && between.every((k) => !done(k));
+      }
       else visible = evaluateCondition(c, derived, el.dataset.slot ? slots.get(el.dataset.slot) : undefined);
 
       const prev = this.vis.get(el);
@@ -411,7 +417,7 @@ export class SceneRuntime {
     const s = this.st(el);
     gsap.killTweensOf(s);
     s.opacity = visible ? 1 : 0;
-    s.scale = 1; s.y = 0;
+    s.scale = 1; s.y = 0; s.sx = 1;
     this.apply(el, s);
   }
 
@@ -430,11 +436,12 @@ export class SceneRuntime {
         if (type === "pop") s.scale = e.from ?? 0.3;
         if (type === "grow") s.scale = e.from ?? 0.02;
         if (type === "rise") s.y = e.from ?? 10;
+        if (type === "draw") s.sx = e.from ?? 0.001;
         if (type === "fade") { s.scale = 1; s.y = 0; }
         onUpdate();
       }
       const ease = EASES[e.ease ?? def.ease];
-      gsap.to(s, { scale: 1, y: 0, duration: dur, delay, ease, overwrite: "auto", onUpdate });
+      gsap.to(s, { scale: 1, y: 0, sx: 1, duration: dur, delay, ease, overwrite: "auto", onUpdate });
       gsap.to(s, { opacity: 1, duration: type === "fade" ? dur : Math.max(0.12, dur * 0.35), delay, ease: "power1.out", overwrite: "auto", onUpdate });
     } else {
       const d = dur * 0.6;
@@ -442,8 +449,10 @@ export class SceneRuntime {
       if (type === "pop") to.scale = 0.5;
       if (type === "grow") to.scale = 0.02;
       if (type === "rise") to.y = (e.from ?? 10) * 0.6;
+      if (type === "draw") { to.sx = 0.001; to.duration = dur * 0.8; }
       gsap.to(s, to);
-      gsap.to(s, { opacity: 0, duration: type === "grow" ? d : d * 0.9, delay: extraDelay + (type === "grow" ? d * 0.4 : 0), ease: "power1.out", overwrite: "auto", onUpdate });
+      const late = type === "grow" || type === "draw";
+      gsap.to(s, { opacity: 0, duration: late ? d * 0.5 : d * 0.9, delay: extraDelay + (late ? (type === "draw" ? dur * 0.8 - d * 0.5 : d * 0.4) : 0), ease: "power1.out", overwrite: "auto", onUpdate });
     }
   }
 
@@ -798,6 +807,26 @@ export class SceneRuntime {
           gsap.timeline({ onUpdate })
             .to(s, { opacity: e.peak, duration: Math.min(0.18, e.duration * 0.25), ease: "power2.out", overwrite: "auto" })
             .to(s, { opacity: 0, duration: e.duration * 0.75, ease: "power2.inOut" });
+        }
+        return;
+      }
+      case "ripple": {
+        const scope = this.targets(e.target, input, stepId, false);
+        const els = e.target === "element" ? scope.flatMap((w) => Array.from(w.querySelectorAll(`[data-tag~="${e.tag}"]`))) : scope;
+        for (const el of els) {
+          const s = this.st(el);
+          this.origin(el, s);
+          const onUpdate = this.bound(el, s);
+          gsap.killTweensOf(s);
+          s.scale = 1;
+          s.opacity = this.reduced ? 0 : e.peak;
+          onUpdate();
+          if (this.reduced) {
+            gsap.timeline({ onUpdate }).to(s, { opacity: e.peak * 0.6, duration: e.duration * 0.25 }).to(s, { opacity: 0, duration: e.duration * 0.75 });
+          } else {
+            gsap.to(s, { scale: e.scale, duration: e.duration, ease: "power2.out", onUpdate });
+            gsap.to(s, { opacity: 0, duration: e.duration, ease: "power1.in", onUpdate });
+          }
         }
         return;
       }

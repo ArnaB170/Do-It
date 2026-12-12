@@ -116,6 +116,14 @@ function crossCheck(c: ThemeConfig, issues: string[]): ThemeConfig {
       l.emitter.onDeath = undefined;
     }
   }
+  const linkOk = (l: (typeof layers)[number]) => {
+    if (l.kind !== "links") return true;
+    const src = layers.find((x) => x.id === l.of);
+    if (src && src.kind === "perStepElement") return true;
+    issues.push(`layers.${l.id}.of: "${l.of}" is not a perStepElement layer — links layer dropped`);
+    return false;
+  };
+  for (let i = layers.length - 1; i >= 0; i--) if (!linkOk(layers[i])) layers.splice(i, 1);
   for (const l of layers) {
     if (l.kind !== "particles" || !l.emitter.confine) continue;
     const f = layers.find((x) => x.id === l.emitter.confine!.fill);
