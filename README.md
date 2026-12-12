@@ -1,0 +1,397 @@
+# Progress scenes
+
+Animated progress visuals for a task app. Every theme is **pure JSON** (`ThemeConfig`) rendered by one shared engine in `lib/scene-engine`. The engine contains no theme-specific code. If a theme needs something new, add a reusable primitive to the engine and document it here.
+
+```
+lib/scene-engine/   engine: schema.ts (Zod + types), validate.ts, derive.ts, layouts.ts, cells.ts,
+                    expr.ts, render.tsx, runtime.ts (GSAP), particles.ts (canvas), ProgressScene.tsx
+themes/             bonsai.json, night-skyline.json
+app/demo/           demo page (/demo)
+scripts/            check-themes.ts (validate every theme), gen-themes.mjs (authoring aid for the demo themes)
+```
+
+```bash
+npm install
+npm run dev            # http://localhost:3000/demo
+npx tsx scripts/check-themes.ts
+```
+
+---
+
+## 1. Using the component
+
+```tsx
+import { ProgressScene } from "@/lib/scene-engine";
+import bonsai from "@/themes/bonsai.json";
+
+<ProgressScene
+  config={bonsai}                                   // any JSON; validated inside
+  steps={[{ id: "a", label: "Draft", done: true, weight: 2 }, …]}
+  deadline={{ start: new Date(…), end: new Date(…) }}
+  now={new Date()}                                   // pass a simulated date to preview time
+  onValidation={(r) => console.log(r.issues)}        // optional
+/>
+```
+
+The scene fills its container's width and keeps the aspect ratio of `meta.viewBox`. It renders client-side only (a sized placeholder is shown during SSR, so the layout does not shift).
+
+### Derived values (computed by the engine, available to every primitive)
+
+| Name | Range | Meaning |
+|---|---|---|
+| `progress` | 0–1 | Sum of done step weights ÷ total weight. Weight defaults to 1. |
+| `timeUsed` | 0–1 | Share of the time from `deadline.start` to `deadline.end` that has passed at `now`, clamped. |
+| `pace` | −1–1 | `progress − timeUsed`. Negative = behind schedule. |
+| `finale` | bool | At least one step, and every step done. |
+| per-step state | | `done`, `index`, `label` for each step. Steps map to per-step elements (§5.2). |
+
+### Accessibility
+
+- A visually hidden `role="progressbar"` exposes `aria-valuenow` (0–100) and `aria-valuetext` ("3 of 7 steps complete (43%)").
+- Each per-step element is focusable (`tabIndex=0`), has an `aria-label` (`"Draft: done"`), and shows its tooltip on hover, tap or focus.
+- `prefers-reduced-motion: reduce` is honoured live: every enter becomes a short fade, layout moves become instant, idle motion other than `twinkle`/`flicker` stops, and particles are skipped.
+
+---
+
+## 2. How a config renders
+
+1. **Validate.** The config is parsed with Zod (`validate.ts`). It never throws:
+   - If the config is valid, defaults are filled in and it renders.
+   - If parts are invalid, each invalid layer, effect, gradient or filter is **dropped** and listed in `issues`. The rest still renders.
+   - If the config is not an object or `meta` is invalid, the built-in fallback theme (`fallback.ts`) renders instead.
+   - If an effect names an unknown emitter, the effect is dropped. An unknown `onDeath` is removed. Duplicate layer ids are dropped. A bad expression is reported and evaluates to `0`.
+   - If rendering throws anyway, an error boundary shows the fallback theme.
+2. **Layout.** For each `perStepElement` layer, the engine computes slots (positions) and assigns steps to them.
+3. **Render.** React draws static SVG. Every animated thing is a wrapper marked with `data-*` attributes.
+4. **Animate.** After each update, the runtime diffs the new state against the old one and tweens only `transform` and `opacity` (GSAP). Particles are drawn on one `<canvas>` above the SVG.
+
+**Draw order:** layers are drawn in array order (first = back). The particle canvas always sits above every SVG layer.
+
+---
+
+## 3. Coordinates
+
+- All geometry is in **viewBox units**: `meta.viewBox = [w, h]` (default `[480, 320]`). The origin is top-left and y points down. Angles are in degrees, clockwise.
+- Per-step element templates use **element-local** coordinates (§5.2). The engine places each element with its own transform.
+
+---
+
+## 4. Value syntax
+
+### 4.1 `Num`: a number or an expression
+
+Any field typed **Num** accepts a number or an expression string:
+
+```
+"w/2"   "h-16"   "0.4+r*0.6"   "r2<0.3"   "cx-cw/2"   "${1+floor(cr2*3)}"
+```
+
+- Operators: `+ - * / %`, `< <= > >= == !=`, `&& || !`, `a ? b : c`, parentheses.
+- Functions: `min max abs floor ceil round sqrt sin cos pow lerp(a,b,t) clamp(x,lo,hi)`. Constant: `pi`.
+- Booleans are `1`/`0`. Division by zero returns `0`. An unknown variable makes the expression `0` (with a warning).
+- Expressions are evaluated **once, at render**, and are for geometry only. They cannot read `progress` or time. Use conditions (§4.4) and bindings (§5.6) for anything that changes.
+
+**Interpolation.** In `d`, `points`, `fill` and `stroke`, put expressions in braces: `"M0 0 L{w} {h*0.5}"`, `"0,0 {w},0 {w},-11"`, `"${2+floor(r*3)}"`.
+
+### 4.2 Variables
+
+| Where | Variables |
+|---|---|
+| everywhere | `vw`, `vh` (viewBox size) |
+| inside a per-step element | `i` (slot index), `n` (slot count), `r`, `r2`, `r3` (stable randoms 0–1 per slot), `t` (0–1 position along the layout), `w`, `h` (box size, grid layout), `len` (branch length, tree), `side` (−1 left / 1 right, tree), `depth` (= t, tree), `rot` (slot rotation in degrees), `sc` (slot scale), `flip` (±1) |
+| inside a cell | all of the slot's variables, plus `cx`, `cy` (cell centre), `cw`, `ch` (cell size, grid), `col`, `row`, `ci` (index), `cn` (count), `cr`, `cr2`, `cr3` (stable randoms) |
+| inside a `repeat`ed node | `k` (0…count−1), `kn` (count), `rk`, `rk2`, `rk3` (stable randoms) |
+
+Randoms are deterministic: they depend on `meta.seed`, the layer id and the index, so a scene looks the same on every load.
+
+### 4.3 Paint
+
+A paint is a string:
+
+| Form | Example | Meaning |
+|---|---|---|
+| hex | `"#ffd38e"`, `"#fff8"` | Colour (#rgb, #rgba, #rrggbb, #rrggbbaa) |
+| css fn | `"rgba(255,255,255,0.4)"` | `rgb()`, `rgba()`, `hsl()`, `hsla()` |
+| palette | `"$3"` | `meta.palette[3]` (wraps around) |
+| gradient | `"gradient:sky"` | A gradient in `defs.gradients` |
+| none | `"none"`, `"transparent"` | No paint |
+
+Anything else renders as `none`.
+
+### 4.4 Condition (`visibleWhen`, `continuous.when`)
+
+The string form is one of:
+
+| Value | True when |
+|---|---|
+| `"always"` | always |
+| `"finale"` / `"notFinale"` | all steps done / not all done |
+| `"done"` | (per-step element) all of the slot's steps are done |
+| `"started"` | (per-step element) at least one of the slot's steps is done |
+| `"undone"` | (per-step element) none of the slot's steps are done |
+| `"filler"` / `"real"` | (per-step element) the slot has no step / has steps |
+
+The object form requires **every** listed key to hold. Ranges are inclusive:
+
+```json
+{ "timeUsed": [0.8, 1] }        { "pace": [-1, -0.2] }        { "progress": [0.5, 1], "slot": "done" }
+{ "finale": true }
+```
+
+Conditions are re-evaluated on every update. When one flips, the node plays its `enter` transition forwards or backwards. A visible node never snaps away.
+
+### 4.5 Enter (the transition used with `visibleWhen`)
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `type` | `"fade" \| "pop" \| "grow" \| "rise" \| "none"` | `"fade"` | `pop`/`grow` scale about `origin`; `rise` moves up while fading in |
+| `duration` | s | fade .4, pop .5, grow .75, rise .5 | Exit runs at about 60% of this |
+| `delay` | Num (s) | 0 | Expressions allowed (`"0.15+r*0.6"` staggers per slot) |
+| `ease` | `smooth \| snappy \| spring \| soft \| linear \| bounce` | pop: `spring`, others `smooth` | |
+| `from` | number | pop .3, grow .02, rise 10 | Start scale (pop/grow) or y offset (rise) |
+
+---
+
+## 5. ThemeConfig reference
+
+```jsonc
+{
+  "version": 1,
+  "meta":   { … },
+  "defs":   { "gradients": [ … ], "filters": [ … ] },
+  "layers": [ … ],                       // drawn in order, first = back
+  "onStepComplete": [ Effect, … ],
+  "onStepUndo":     [ Effect, … ],
+  "milestones":     [ { "at": 0.5, "effects": [ Effect, … ] } ],   // "effect": {…} is also accepted
+  "finale":         { "duration": 2.5, "effects": [ Effect, … ] }
+}
+```
+
+### 5.0 `meta`
+
+| Field | Type | Default | |
+|---|---|---|---|
+| `name` | string (1–60) | required | |
+| `description` | string | `""` | |
+| `palette` | hex[] (1–16) | required | Referenced as `$0…$15` |
+| `background` | paint | `"#0b0c0e"` | CSS background of the container (gradients are ignored here) |
+| `viewBox` | `[w, h]` | `[480, 320]` | Scene coordinate space and aspect ratio |
+| `seed` | int | 1 | Changes every stable random |
+
+### 5.0b `defs`
+
+**Gradients:** `{ id, type: "linear", x1=0, y1=0, x2=0, y2=1, units="bbox", stops }` or `{ id, type: "radial", cx=.5, cy=.5, r=.5, fx?, fy?, units="bbox", stops }`.
+`stops`: `[{ offset: 0–1, color: paint, opacity?: 0–1 }]` (1–12 stops). With `units: "bbox"` the coordinates are fractions of each shape's bounding box, so one gradient fits shapes of any size. With `"user"` they are viewBox units.
+
+**Filters:** `{ id, type: "blur" | "glow", stdDeviation=4, color?, strength=1 }`. Filters are expensive, so use them sparingly. A radial gradient that fades to transparency is the cheap way to get a glow, and both demo themes use only that.
+
+### 5.1 Nodes (`SvgNode`)
+
+A node is drawn by every layer that has `nodes`. Types and their geometry fields (Num unless noted):
+
+| `type` | Fields |
+|---|---|
+| `path` | `d` (string; braces allowed) |
+| `rect` | `x`=0, `y`=0, `w`, `h`, `rx` |
+| `circle` | `cx`=0, `cy`=0, `r` |
+| `ellipse` | `cx`=0, `cy`=0, `rx`, `ry` |
+| `polygon` | `points` (string; braces allowed) |
+| `line` | `x1`, `y1`, `x2`, `y2` |
+| `group` | `children: SvgNode[]` |
+
+Fields common to every node:
+
+| Field | Type | Notes |
+|---|---|---|
+| `fill`, `stroke` | paint | |
+| `strokeWidth` | Num | |
+| `strokeLinecap`, `strokeLinejoin`, `strokeDasharray` | | standard SVG |
+| `opacity` | Num | Base opacity. Animated opacity multiplies it. |
+| `filter` | id | From `defs.filters` |
+| `blend` | `normal screen multiply overlay soft-light lighten` | CSS mix-blend-mode. Avoid in motion-heavy scenes. |
+| `transform` | `{ x, y, rotate, scale, scaleX, scaleY }` (Num) | Static placement, applied as translate → rotate → scale |
+| `origin` | `[Num, Num]` | Pivot (node coordinates) for enter, idle and bindings. Default: centre of the node's bounding box. |
+| `tag` | string or string[] | Name used by idle layers, bindings and effects to find the node |
+| `if` | expression | Node is rendered only if non-zero (`"r2<0.3"`) |
+| `repeat` | `{ count: 1–400, seed? }` | Renders the node `count` times with `k`, `rk…` variables |
+| `visibleWhen` | Condition | §4.4 |
+| `enter` | Enter | §4.5 |
+
+### 5.2 Layer kinds
+
+Every layer has an `id` (a letter, then letters, digits, `_` or `-`; unique) and a `kind`. Except for `particles` and `idle`, layers also take `opacity` (0–1), `visibleWhen` and `enter`, which apply to the whole layer.
+
+#### `shape`: static artwork
+`{ "kind": "shape", "nodes": SvgNode[] }`. Use it for sky, ground, pot and trunk. Nodes inside may still use `visibleWhen`, `tag`, `repeat`, and so on.
+
+#### `perStepElement`: one element per step
+| Field | Default | |
+|---|---|---|
+| `layout` | required | Layout rule (below) |
+| `count` | `{ min: 0, max: 16 }` | Slot count = clamp(steps, min, max). Max 24. |
+| `distribute` | `"spread"` | With fewer steps than slots: `spread` places steps evenly and leaves filler slots between them. `sequential` fills slots 0, 1, 2, … |
+| `element.nodes` | `[]` | Template drawn once per slot, in element-local coordinates |
+| `element.cells` | — | Optional repeated sub-elements split among the slot's steps (below) |
+| `element.emitPoint` | `[0, 0]` | Local point where `"at": "element"` particles spawn |
+| `element.pivot` | `[0, 0]` | Local pivot for `pulse` / `bounce` |
+| `element.hitArea` | `[]` | Invisible shapes that receive hover, tap and focus. Provide one for small elements. |
+
+**Mapping steps to slots.** With *steps ≤ slots*, each step gets one slot, and the extra slots are **fillers** (state `"filler"`, never interactive). With *steps > slots*, consecutive steps share a slot. Its cells are split between them in cascade order, and `"done"` means all of them are done.
+
+**Slot identity.** A slot is keyed by its first step's id. When steps are added or removed, the other slots **tween** to their new positions, and a removed step's slot plays its exit before it unmounts.
+
+Inside the template, nodes can use slot states (`"undone"`, `"started"`, `"done"`, `"filler"`) in `visibleWhen`. Tags `element` and `element-<layerId>` are put on each slot's inner group, so an idle layer can target whole elements (e.g. sway every branch around its pivot).
+
+**Layout rules**
+
+| `type` | Fields (defaults) | Places each slot at… | Template convention |
+|---|---|---|---|
+| `tree` | `spine: [[x,y]…]` (trunk centre line, bottom→top), `tRange [.18,.92]`, `elevation [8,40]` (deg, bottom→top), `length [70,40]` (bottom→top), `lengthJitter .12`, `angleJitter 6`, `trunkWidth [10,4]`, `startSide "left"` | anchors spread evenly along the spine. Sides alternate. Anchors sit on the trunk edge. | Draw the branch pointing **right (+x) from (0,0) at unit length 100**, curving up (−y). The engine rotates it, scales it by `len/100`, and mirrors left branches. Use `rotate: "-rot"` on parts that must stay level (foliage pads). |
+| `grid` | `area [x,y,w,h]`, `columns "auto"\|n`, `gap 4`, `rowGap`, `widthJitter 0`, `height [min,max]` | `"auto"`: one bottom-aligned row with random widths and heights (skyline, shelf). A number: a uniform grid, top-down. | Local (0,0) is the box's top-left. Use `w`, `h`. |
+| `scatter` | `area [x,y,w,h]`, `shape "rect"\|"ellipse"`, `minDistance`, `scale [1,1]`, `rotate [0,0]` | well-spaced random points. Earlier slots never move when steps are added. | Local (0,0) is the point. |
+| `path` | `points [[x,y]…]`, `smooth true`, `orient false`, `spacing "even"\|"ends"` | evenly along the path (`ends` = first and last slot on the endpoints). | Local (0,0) is the point. With `orient: true`, +x follows the tangent. |
+
+**Cells** (`element.cells`): windows on a building, leaves on a branch, coins in a jar.
+
+| Field | Default | |
+|---|---|---|
+| `arrange` | required | `{ type: "grid", area: [Num×4], cellW, cellH, gapX 2, gapY 2 }` fits as many cells as possible and centres them. `{ type: "scatter", center: [Num,Num], radius: [Num,Num], count, minDistance? }` places points in an ellipse. `{ type: "along", from, to, count, jitter 0 }` places points on a line. Max 200 cells per slot. |
+| `transform` | — | Static transform for all cells (e.g. `{ x: 84, y: -27, rotate: "-rot" }`) |
+| `off` | `[]` | Nodes drawn for every cell, always (unlit window) |
+| `on` | required | Nodes drawn when the cell's step is done |
+| `onRatio` | 1 | Share of cells that can ever light up. The others stay `off`, for realism. |
+| `fillerOnRatio` | 0 | On filler slots, share of cells shown `on` permanently |
+| `order` | `"index"` | Cascade order: `index random bottomUp topDown centerOut`. It also decides how cells are split between steps that share a slot. |
+| `stagger` | .03 s | Delay between cells |
+| `maxDuration` | .8 s | Cap on the whole cascade (stagger shrinks to fit) |
+| `delay` | 0 | Wait before the cascade starts (e.g. let the branch grow first) |
+| `enter` | `{ type: "pop" }` | Transition of each cell's `on` nodes. Undo runs the cascade in reverse. |
+
+#### `fill`: a region that fills with progress
+| Field | Default | |
+|---|---|---|
+| `mode` | `"sweep"` | `sweep` slides a paint into the region. `liquid` does the same with a wavy surface (direction `up` + `wave` only). `glow` maps `progress` onto the opacity of `nodes`. |
+| `bounds` | required | `[x,y,w,h]` |
+| `clip` | bounds rect | Nodes defining the region's shape (a jar, a rounded track) |
+| `paint` | `"$0"` | |
+| `direction` | `"up"` | `up down left right` |
+| `range` | `[0,1]` | Progress 0–1 maps onto this fill level |
+| `wave` | — | `{ amplitude 3, wavelength 40, period 3 }` (liquid) |
+| `slosh` | — | `{ angle 4, duration 1.4 }`: a damped tilt each time the level changes |
+| `nodes`, `opacityRange` | `[]`, `[0,1]` | glow mode |
+| `duration` | .7 | Level tween |
+
+#### `pathFollower`: an object moving along a path
+| Field | Default | |
+|---|---|---|
+| `points` | required | `[[x,y]…]` polyline. `smooth: true` turns it into a curve. |
+| `driver` | `"progress"` | `progress`, `timeUsed` or `pace` |
+| `range` | `[0,1]` | Driver values mapped to path start → end |
+| `orient` | false | Rotate the nodes along the tangent |
+| `nodes` | required | The follower, drawn around (0,0) |
+| `showPath` | — | `{ stroke, strokeWidth 1, opacity .4, dasharray? }` draws the track |
+| `duration` | .8 | Tween when the driver changes |
+
+#### `particles`: a canvas emitter
+`{ "kind": "particles", "id": "...", "emitter": Emitter, "continuous"?: { rate, when: Condition, area: [x,y,w,h] } }`
+
+An emitter fires when an effect references its id (bursts). With `continuous`, it also emits `rate` particles per second at random points in `area` while `when` holds (e.g. falling petals during the finale, dust motes in daylight).
+
+| Emitter field | Default | |
+|---|---|---|
+| `shape` | `"circle"` | `circle square petal leaf spark streak ring star` (`streak` draws a trail along the velocity; `spark` adds a soft halo) |
+| `colors` | required | paints. `colorMode: "perBurst"` gives one colour per burst (fireworks); the default `"perParticle"` picks per particle. |
+| `count` | 12 | Number or `[min,max]` per burst |
+| `angle`, `spread` | −90, 360 | Direction (−90 = up) and cone, in degrees |
+| `speed` | `[40,120]` | Units per second |
+| `gravity` | 60 | Units/s², + is down. Use negative values to float. |
+| `drag` | .6 | Share of velocity kept per second |
+| `life` | `[0.8,1.4]` | Seconds |
+| `size`, `sizeEnd` | `[2,4]`, 1 | Size multiplier at end of life |
+| `spin` | `[0,0]` | Degrees per second (random sign) |
+| `wobble`, `wobbleSpeed` | 0, 2 | Sideways sway (petals, leaves) |
+| `jitter` | 0 | Spawn radius |
+| `opacity` | 1 | |
+| `blend` | `"normal"` | `"add"` for light (sparks, fireworks) |
+| `trail` | .06 | Streak length factor |
+| `onDeath` | — | Emitter id fired where each particle dies (rocket → burst → crackle) |
+
+There are at most 900 live particles. The loop runs only while particles exist or a continuous emitter is active.
+
+#### `timeReactive`: properties driven by time or pace
+`{ "kind": "timeReactive", "nodes": SvgNode[], "bindings": Binding[] }`
+
+| Binding field | Default | |
+|---|---|---|
+| `target` | `"*"` | A tag of nodes in this layer, or `"*"` for the whole layer group |
+| `prop` | required | `opacity x y rotate scale fill` (`x`, `y` are offsets; `opacity` multiplies the node's opacity) |
+| `driver` | `"timeUsed"` | `timeUsed`, `pace` or `progress` |
+| `stops` | required | `[[driverValue, value], …]` sorted by driver value. Linear between stops, clamped outside. Values are numbers, or colours for `fill`. |
+| `duration` | .6 | Tween when the value changes |
+
+Prefer **opacity cross-fades between stacked layers** (morning / golden / dusk skies) over `fill`, which repaints. Do not bind and idle-animate the same property on the same node. Bind the group and idle-animate a child.
+
+#### `idle`: looping ambient motion
+`{ "kind": "idle", "target"?: tag, "nodes"?: SvgNode[], "motion": …, … }`. The layer animates every node in the scene carrying `target`, **or** its own top-level `nodes`.
+
+| Field | Default | |
+|---|---|---|
+| `motion` | required | `sway` (rotate ±amplitude°), `float` (y ±amp), `drift` (x ±amp), `pulse` (scale 1→1+amp), `twinkle` (opacity 1↔min), `flicker` (random quick dips, then a pause), `travel` (x from 0 to amp, looping; negative = leftwards) |
+| `amplitude` | 2 | Degrees, units or scale delta, depending on motion |
+| `period` | `[3,5]` | Seconds per cycle. A range picks a random period per node so motion never syncs up. |
+| `sample` | 1 | Share of matching nodes animated (use < 1 for hundreds of windows or leaves) |
+| `min` | .4 | Lowest opacity for twinkle and flicker |
+| `origin` | `"center"` | Pivot from the bounding box: `center bottom top left right`. A node's own `origin` wins. |
+
+Idle motion starts on new nodes as they appear (a new branch starts swaying). It stops when they unmount.
+
+### 5.3 Effects
+
+Effects run from `onStepComplete`, `onStepUndo`, `milestones` and `finale`. Each one has an optional `delay` (s). `"element"` means the per-step element of the step that just changed.
+
+| `type` | Fields (defaults) | Does |
+|---|---|---|
+| `particles` | `emitter`, `at: "element" \| "center" \| "point" \| "area"` (`element`), `point`, `area`, `count`, `repeat 1`, `interval .25` | A burst (or several) of the emitter |
+| `pulse` | `target "element" \| "scene" \| tag`, `scale 1.06`, `duration .45` | Scale up, then spring back (about the element's `pivot`) |
+| `bounce` | `target`, `amount .12`, `duration .55` | Squash and stretch about the pivot |
+| `glow` | `target "element" \| "scene" \| tag`, `tag "glow"`, `peak 1`, `duration .9` | Flashes nodes with `tag` inside the target. Those nodes start invisible automatically. |
+| `flash` | `color "#ffffff"`, `peak .2`, `duration .6` | A full-scene light flash |
+
+- **onStepComplete:** fires per completed step. If several steps complete at once, their effects stagger by 90 ms, up to 10.
+- **onStepUndo:** fires per un-ticked step. Visual exits are automatic, because every `visibleWhen` and cell reverses.
+- **milestones:** fire when `progress` crosses `at` **upwards** (not on load, and not when the same change reaches 100%).
+- **finale:** fires when the last step completes. `duration` is the intended length of the celebration (2–3 s). Nodes with `visibleWhen: "finale"` appear, and continuous emitters with `when: "finale"` start. If a step is un-ticked, they reverse.
+
+---
+
+## 6. The demo themes
+
+| | Bonsai | Night Skyline |
+|---|---|---|
+| per-step element | `tree` layout: a branch grows from a bud (`grow`), then a pad pops in and leaves cascade from its centre | `grid` layout, 6–12 buildings: windows light **bottom-up** in a quick cascade (`onRatio .84`) |
+| tick feedback | leaf burst, sparkles, glow, pulse | glow pulse, rising sparks, pulse |
+| idle | branches sway, crown sways, 35% of leaves flutter, sun halo breathes, dust motes, stars twinkle at dusk | stars twinkle, 14% of unlit windows flicker, roof beacons blink, traffic travels, clouds drift, moon halo breathes |
+| time-reactive | three stacked skies cross-fade (morning → golden → dusk), warm wash and dusk shade, the sun follows an arc and sets, the pot shadow shifts, stars fade in | the moon follows an arc with `timeUsed`; clouds roll in when `pace < −0.2`; the city glow tracks `progress` |
+| finale | blossoms pop on every pad (random stagger), petal burst, drifting petals, pink flash | 10 rockets → per-burst-colour bursts → crackle, warm flash, all building glows pulse |
+
+---
+
+## 7. Instructions for generating a theme (for an AI)
+
+1. Output **one JSON object** that matches §5. Use only the fields documented here: unknown keys fail validation, and the layer that contains them is dropped.
+2. Choose `meta.viewBox` (480×320 is a good default) and a **restrained palette** of 8–14 colours: neutrals, one or two accents, and highlight and shadow tints. Refer to colours as `$n`.
+3. Build depth from back to front: background → distant shapes (low contrast) → the subject → per-step elements → atmosphere overlays (time washes) → idle layers. Particles are always on top.
+4. Light from one consistent side. Use bbox gradients for volume, thin highlight strokes at about 0.3–0.5 opacity, and soft shadow ellipses. Get glows from radial gradients that fade to transparent, not filters.
+5. Exactly one `perStepElement` layer should carry the per-step reward. Give it:
+   - an `"undone"` hint (a bud, a dark window, an empty socket) so future steps are visible;
+   - a `"started"` / `"done"` reveal with `grow` or `pop`, and/or `cells` with a cascade;
+   - a tagged `glow` node (it starts invisible; `glow` effects flash it);
+   - a `hitArea` that covers the element;
+   - `emitPoint` and `pivot` placed where feedback should come from.
+6. `onStepComplete` should combine **one particle burst + one glow or pulse**, finishing within about 1.2 s. This feedback matters more than the scene.
+7. Always add at least two `idle` layers so the scene is never still. Use `sample` below 0.5 when a tag matches more than about 60 nodes.
+8. Add at least one `timeReactive` or `pathFollower` driven by `timeUsed`, and optionally a reaction to `pace < -0.2`.
+9. `finale`: 2–3 s, made of a burst + a flash + nodes with `visibleWhen: "finale"`, and optionally a continuous emitter with `when: "finale"`.
+10. Stay within budget: about 1,500 rendered SVG elements at 12 steps, 6 or fewer `filter` uses, and continuous emitters at 6 particles per second or fewer.
+
+Check a theme with `npx tsx scripts/check-themes.ts`. Any line of output means something was dropped or defaulted.

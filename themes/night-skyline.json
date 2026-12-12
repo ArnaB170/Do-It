@@ -1,0 +1,1092 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Night Skyline",
+    "description": "A city at night. Each step lights one building's windows in a quick cascade; the moon crosses the sky with the deadline; clouds roll in when you fall behind; fireworks at 100%.",
+    "palette": [
+      "#0c1322",
+      "#17243b",
+      "#2a3f5f",
+      "#ffd38e",
+      "#ffecc2",
+      "#a8cdef",
+      "#121a29",
+      "#1d2a3f",
+      "#e8edf5",
+      "#ff9f80",
+      "#8fe0d4",
+      "#f5c66c",
+      "#27314a"
+    ],
+    "background": "#0c1322",
+    "viewBox": [
+      480,
+      320
+    ],
+    "seed": 4
+  },
+  "defs": {
+    "gradients": [
+      {
+        "id": "sky",
+        "type": "linear",
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#0a101d"
+          },
+          {
+            "offset": 0.55,
+            "color": "#15223a"
+          },
+          {
+            "offset": 1,
+            "color": "#2b3d5b"
+          }
+        ]
+      },
+      {
+        "id": "horizon",
+        "type": "radial",
+        "cx": 0.5,
+        "cy": 1,
+        "r": 0.75,
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#f0a868",
+            "opacity": 0.38
+          },
+          {
+            "offset": 0.5,
+            "color": "#c8786a",
+            "opacity": 0.12
+          },
+          {
+            "offset": 1,
+            "color": "#c8786a",
+            "opacity": 0
+          }
+        ]
+      },
+      {
+        "id": "moonHalo",
+        "type": "radial",
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#dfe8f6",
+            "opacity": 0.38
+          },
+          {
+            "offset": 0.35,
+            "color": "#b9c9e4",
+            "opacity": 0.12
+          },
+          {
+            "offset": 1,
+            "color": "#b9c9e4",
+            "opacity": 0
+          }
+        ]
+      },
+      {
+        "id": "moonDisc",
+        "type": "radial",
+        "cx": 0.38,
+        "cy": 0.35,
+        "r": 0.7,
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#fbfcff"
+          },
+          {
+            "offset": 1,
+            "color": "#cfd8e8"
+          }
+        ]
+      },
+      {
+        "id": "bldg",
+        "type": "linear",
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#22314b"
+          },
+          {
+            "offset": 1,
+            "color": "#121a29"
+          }
+        ]
+      },
+      {
+        "id": "farCity",
+        "type": "linear",
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#1a2741"
+          },
+          {
+            "offset": 1,
+            "color": "#141f33"
+          }
+        ]
+      },
+      {
+        "id": "winGlow",
+        "type": "radial",
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#ffcf86",
+            "opacity": 0.55
+          },
+          {
+            "offset": 0.5,
+            "color": "#ffb36b",
+            "opacity": 0.16
+          },
+          {
+            "offset": 1,
+            "color": "#ffb36b",
+            "opacity": 0
+          }
+        ]
+      },
+      {
+        "id": "cloud",
+        "type": "linear",
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#323d5a"
+          },
+          {
+            "offset": 1,
+            "color": "#1d2539",
+            "opacity": 0.85
+          }
+        ]
+      },
+      {
+        "id": "street",
+        "type": "linear",
+        "stops": [
+          {
+            "offset": 0,
+            "color": "#151d2c"
+          },
+          {
+            "offset": 1,
+            "color": "#0a0f18"
+          }
+        ]
+      }
+    ],
+    "filters": []
+  },
+  "layers": [
+    {
+      "id": "sky",
+      "kind": "shape",
+      "nodes": [
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 0,
+          "w": 480,
+          "h": 320,
+          "fill": "gradient:sky"
+        }
+      ]
+    },
+    {
+      "id": "stars",
+      "kind": "shape",
+      "nodes": [
+        {
+          "type": "circle",
+          "tag": "star",
+          "repeat": {
+            "count": 80,
+            "seed": 5
+          },
+          "cx": "rk*480",
+          "cy": "rk2*rk2*190+4",
+          "r": "0.35+rk3*rk3*1.05",
+          "fill": "${rk3<0.2?5:8}",
+          "opacity": "0.3+rk3*0.6"
+        }
+      ]
+    },
+    {
+      "id": "moon",
+      "kind": "pathFollower",
+      "driver": "timeUsed",
+      "points": [
+        [
+          52,
+          128
+        ],
+        [
+          150,
+          62
+        ],
+        [
+          270,
+          42
+        ],
+        [
+          380,
+          66
+        ],
+        [
+          444,
+          120
+        ]
+      ],
+      "duration": 1.2,
+      "nodes": [
+        {
+          "type": "circle",
+          "r": 54,
+          "fill": "gradient:moonHalo",
+          "tag": "moonHalo"
+        },
+        {
+          "type": "circle",
+          "r": 13,
+          "fill": "gradient:moonDisc"
+        },
+        {
+          "type": "circle",
+          "cx": -4,
+          "cy": -3,
+          "r": 2.6,
+          "fill": "#aeb9cc",
+          "opacity": 0.35
+        },
+        {
+          "type": "circle",
+          "cx": 4.5,
+          "cy": 3.5,
+          "r": 1.8,
+          "fill": "#aeb9cc",
+          "opacity": 0.3
+        },
+        {
+          "type": "circle",
+          "cx": 2,
+          "cy": -6,
+          "r": 1.1,
+          "fill": "#aeb9cc",
+          "opacity": 0.3
+        }
+      ]
+    },
+    {
+      "id": "clouds",
+      "kind": "timeReactive",
+      "nodes": [
+        {
+          "type": "group",
+          "tag": "clouds",
+          "children": [
+            {
+              "type": "group",
+              "tag": "puff",
+              "transform": {
+                "x": 120,
+                "y": 70,
+                "scale": 1.15
+              },
+              "children": [
+                {
+                  "type": "path",
+                  "d": "M-62 10 C-66 -2 -50 -12 -36 -8 C-30 -24 -6 -28 6 -16 C16 -26 40 -22 44 -8 C58 -10 70 0 64 10 C40 14 -40 14 -62 10 Z",
+                  "fill": "gradient:cloud"
+                },
+                {
+                  "type": "path",
+                  "d": "M-50 -6 C-40 -12 -34 -10 -32 -9 C-26 -22 -6 -24 4 -14 C14 -22 34 -20 40 -9",
+                  "fill": "none",
+                  "stroke": "#4a5677",
+                  "strokeWidth": 1.4,
+                  "strokeLinecap": "round",
+                  "opacity": 0.55
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "tag": "puff",
+              "transform": {
+                "x": 300,
+                "y": 52,
+                "scale": 1.35
+              },
+              "children": [
+                {
+                  "type": "path",
+                  "d": "M-62 10 C-66 -2 -50 -12 -36 -8 C-30 -24 -6 -28 6 -16 C16 -26 40 -22 44 -8 C58 -10 70 0 64 10 C40 14 -40 14 -62 10 Z",
+                  "fill": "gradient:cloud"
+                },
+                {
+                  "type": "path",
+                  "d": "M-50 -6 C-40 -12 -34 -10 -32 -9 C-26 -22 -6 -24 4 -14 C14 -22 34 -20 40 -9",
+                  "fill": "none",
+                  "stroke": "#4a5677",
+                  "strokeWidth": 1.4,
+                  "strokeLinecap": "round",
+                  "opacity": 0.55
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "tag": "puff",
+              "transform": {
+                "x": 420,
+                "y": 96,
+                "scale": 0.95
+              },
+              "children": [
+                {
+                  "type": "path",
+                  "d": "M-62 10 C-66 -2 -50 -12 -36 -8 C-30 -24 -6 -28 6 -16 C16 -26 40 -22 44 -8 C58 -10 70 0 64 10 C40 14 -40 14 -62 10 Z",
+                  "fill": "gradient:cloud"
+                },
+                {
+                  "type": "path",
+                  "d": "M-50 -6 C-40 -12 -34 -10 -32 -9 C-26 -22 -6 -24 4 -14 C14 -22 34 -20 40 -9",
+                  "fill": "none",
+                  "stroke": "#4a5677",
+                  "strokeWidth": 1.4,
+                  "strokeLinecap": "round",
+                  "opacity": 0.55
+                }
+              ]
+            },
+            {
+              "type": "group",
+              "tag": "puff",
+              "transform": {
+                "x": 210,
+                "y": 118,
+                "scale": 0.8
+              },
+              "children": [
+                {
+                  "type": "path",
+                  "d": "M-62 10 C-66 -2 -50 -12 -36 -8 C-30 -24 -6 -28 6 -16 C16 -26 40 -22 44 -8 C58 -10 70 0 64 10 C40 14 -40 14 -62 10 Z",
+                  "fill": "gradient:cloud"
+                },
+                {
+                  "type": "path",
+                  "d": "M-50 -6 C-40 -12 -34 -10 -32 -9 C-26 -22 -6 -24 4 -14 C14 -22 34 -20 40 -9",
+                  "fill": "none",
+                  "stroke": "#4a5677",
+                  "strokeWidth": 1.4,
+                  "strokeLinecap": "round",
+                  "opacity": 0.55
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "bindings": [
+        {
+          "target": "clouds",
+          "prop": "opacity",
+          "driver": "pace",
+          "stops": [
+            [
+              -0.3,
+              0.95
+            ],
+            [
+              -0.2,
+              0.92
+            ],
+            [
+              -0.12,
+              0
+            ]
+          ],
+          "duration": 1.6
+        },
+        {
+          "target": "clouds",
+          "prop": "x",
+          "driver": "pace",
+          "stops": [
+            [
+              -0.3,
+              0
+            ],
+            [
+              -0.2,
+              0
+            ],
+            [
+              -0.1,
+              -150
+            ]
+          ],
+          "duration": 1.8
+        }
+      ]
+    },
+    {
+      "id": "cityGlow",
+      "kind": "fill",
+      "mode": "glow",
+      "bounds": [
+        0,
+        120,
+        480,
+        200
+      ],
+      "opacityRange": [
+        0.35,
+        1
+      ],
+      "duration": 1.2,
+      "nodes": [
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 120,
+          "w": 480,
+          "h": 200,
+          "fill": "gradient:horizon"
+        }
+      ]
+    },
+    {
+      "id": "farCity",
+      "kind": "shape",
+      "nodes": [
+        {
+          "type": "path",
+          "d": "M0 230 L0 184.7 L35.3 184.7 L35.3 203.4 L52 203.4 L52 182.8 L86.8 182.8 L86.8 196.7 L117.2 196.7 L117.2 226.3 L151.4 226.3 L151.4 191.1 L180.1 191.1 L180.1 185.2 L219.6 185.2 L219.6 202.4 L257.5 202.4 L257.5 201.6 L292.8 201.6 L292.8 222.4 L331.5 222.4 L331.5 206.4 L365 206.4 L365 215.2 L395.9 215.2 L395.9 189.3 L415.2 189.3 L415.2 219.9 L453.6 219.9 L453.6 211.7 L470.7 211.7 L470.7 214.3 L506.3 214.3 L480 320 L0 320 Z",
+          "fill": "gradient:farCity"
+        },
+        {
+          "type": "rect",
+          "repeat": {
+            "count": 46,
+            "seed": 9
+          },
+          "x": "rk*478",
+          "y": "214+rk2*70",
+          "w": 1.6,
+          "h": 2,
+          "fill": "${rk3<0.3?5:3}",
+          "opacity": "0.18+rk3*0.3"
+        }
+      ]
+    },
+    {
+      "id": "buildings",
+      "kind": "perStepElement",
+      "layout": {
+        "type": "grid",
+        "area": [
+          14,
+          116,
+          452,
+          192
+        ],
+        "columns": "auto",
+        "gap": 5,
+        "widthJitter": 0.42,
+        "height": [
+          74,
+          180
+        ]
+      },
+      "count": {
+        "min": 6,
+        "max": 12
+      },
+      "distribute": "spread",
+      "element": {
+        "emitPoint": [
+          "w/2",
+          -6
+        ],
+        "pivot": [
+          "w/2",
+          "h"
+        ],
+        "hitArea": [
+          {
+            "type": "rect",
+            "x": 0,
+            "y": -16,
+            "w": "w",
+            "h": "h+16"
+          }
+        ],
+        "nodes": [
+          {
+            "type": "ellipse",
+            "tag": "glow",
+            "cx": "w/2",
+            "cy": "h*0.4",
+            "rx": "w*1.25",
+            "ry": "h*0.75",
+            "fill": "gradient:winGlow"
+          },
+          {
+            "type": "ellipse",
+            "cx": "w/2",
+            "cy": "h*0.45",
+            "rx": "w*1.1",
+            "ry": "h*0.65",
+            "fill": "gradient:winGlow",
+            "opacity": 0.45,
+            "visibleWhen": "done",
+            "enter": {
+              "type": "fade",
+              "duration": 1.2
+            }
+          },
+          {
+            "type": "line",
+            "if": "r2<0.3",
+            "x1": "w*0.5",
+            "y1": 0,
+            "x2": "w*0.5",
+            "y2": -15,
+            "stroke": "#2b3853",
+            "strokeWidth": 1.2
+          },
+          {
+            "type": "circle",
+            "if": "r2<0.3",
+            "tag": "beacon",
+            "cx": "w*0.5",
+            "cy": -15.5,
+            "r": 1.4,
+            "fill": "#ff6f61"
+          },
+          {
+            "type": "rect",
+            "if": "r2>=0.3 && r2<0.55",
+            "x": "w*0.16",
+            "y": -8,
+            "w": "w*0.68",
+            "h": 9,
+            "fill": "#1e2b42"
+          },
+          {
+            "type": "rect",
+            "if": "r2>=0.3 && r2<0.55",
+            "x": "w*0.32",
+            "y": -14,
+            "w": "w*0.36",
+            "h": 7,
+            "fill": "#1b273c"
+          },
+          {
+            "type": "polygon",
+            "if": "r2>=0.55 && r2<0.75",
+            "points": "0,0.5 {w},0.5 {w},-11",
+            "fill": "#1f2c44"
+          },
+          {
+            "type": "rect",
+            "if": "r2>=0.75",
+            "x": -1.5,
+            "y": -3,
+            "w": "w+3",
+            "h": 3.5,
+            "fill": "#2a3854"
+          },
+          {
+            "type": "rect",
+            "x": 0,
+            "y": 0,
+            "w": "w",
+            "h": "h",
+            "fill": "gradient:bldg"
+          },
+          {
+            "type": "rect",
+            "x": 0,
+            "y": 0,
+            "w": 1.2,
+            "h": "h",
+            "fill": "#9fb3d6",
+            "opacity": 0.1
+          },
+          {
+            "type": "rect",
+            "x": "w*0.7",
+            "y": 0,
+            "w": "w*0.3",
+            "h": "h",
+            "fill": "#05080e",
+            "opacity": 0.22
+          }
+        ],
+        "cells": {
+          "arrange": {
+            "type": "grid",
+            "area": [
+              5,
+              9,
+              "w-10",
+              "h-16"
+            ],
+            "cellW": 4,
+            "cellH": 5.5,
+            "gapX": 3.5,
+            "gapY": 5
+          },
+          "off": [
+            {
+              "type": "rect",
+              "tag": "winOff",
+              "x": "cx-cw/2",
+              "y": "cy-ch/2",
+              "w": "cw",
+              "h": "ch",
+              "rx": 0.6,
+              "fill": "#3b4b69",
+              "opacity": 0.42
+            }
+          ],
+          "on": [
+            {
+              "type": "rect",
+              "x": "cx-cw/2",
+              "y": "cy-ch/2",
+              "w": "cw",
+              "h": "ch",
+              "rx": 0.6,
+              "fill": "${cr3<0.16?5:(cr3<0.55?3:4)}"
+            }
+          ],
+          "onRatio": 0.84,
+          "fillerOnRatio": 0.12,
+          "order": "bottomUp",
+          "stagger": 0.018,
+          "maxDuration": 0.55,
+          "delay": 0.05,
+          "enter": {
+            "type": "pop",
+            "duration": 0.28,
+            "from": 0.55,
+            "ease": "snappy"
+          }
+        }
+      }
+    },
+    {
+      "id": "street",
+      "kind": "shape",
+      "nodes": [
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 306,
+          "w": 480,
+          "h": 14,
+          "fill": "gradient:street"
+        },
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 306,
+          "w": 480,
+          "h": 0.8,
+          "fill": "#3a4a68",
+          "opacity": 0.6
+        },
+        {
+          "type": "rect",
+          "repeat": {
+            "count": 16,
+            "seed": 2
+          },
+          "x": "k*30+6",
+          "y": 313,
+          "w": 12,
+          "h": 0.8,
+          "fill": "#4a5a78",
+          "opacity": 0.45
+        }
+      ]
+    },
+    {
+      "id": "traffic",
+      "kind": "idle",
+      "motion": "travel",
+      "amplitude": 560,
+      "period": [
+        9,
+        14
+      ],
+      "nodes": [
+        {
+          "type": "group",
+          "children": [
+            {
+              "type": "circle",
+              "cx": -40,
+              "cy": 311,
+              "r": 1.1,
+              "fill": "#ffe2a6"
+            },
+            {
+              "type": "circle",
+              "cx": -35,
+              "cy": 311,
+              "r": 1.1,
+              "fill": "#ffe2a6"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "children": [
+            {
+              "type": "circle",
+              "cx": -120,
+              "cy": 311,
+              "r": 1.1,
+              "fill": "#ffe2a6"
+            },
+            {
+              "type": "circle",
+              "cx": -115,
+              "cy": 311,
+              "r": 1.1,
+              "fill": "#ffe2a6"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "trafficBack",
+      "kind": "idle",
+      "motion": "travel",
+      "amplitude": -560,
+      "period": [
+        10,
+        15
+      ],
+      "nodes": [
+        {
+          "type": "group",
+          "children": [
+            {
+              "type": "circle",
+              "cx": 520,
+              "cy": 316,
+              "r": 1,
+              "fill": "#ff7468"
+            },
+            {
+              "type": "circle",
+              "cx": 525,
+              "cy": 316,
+              "r": 1,
+              "fill": "#ff7468"
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "children": [
+            {
+              "type": "circle",
+              "cx": 610,
+              "cy": 316,
+              "r": 1,
+              "fill": "#ff7468"
+            },
+            {
+              "type": "circle",
+              "cx": 615,
+              "cy": 316,
+              "r": 1,
+              "fill": "#ff7468"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "twinkle",
+      "kind": "idle",
+      "target": "star",
+      "motion": "twinkle",
+      "min": 0.2,
+      "period": [
+        1.8,
+        4.2
+      ],
+      "sample": 0.55
+    },
+    {
+      "id": "flicker",
+      "kind": "idle",
+      "target": "winOff",
+      "motion": "flicker",
+      "min": 0.25,
+      "period": [
+        2.5,
+        6
+      ],
+      "sample": 0.14
+    },
+    {
+      "id": "beacons",
+      "kind": "idle",
+      "target": "beacon",
+      "motion": "twinkle",
+      "min": 0.15,
+      "period": [
+        1.6,
+        2.2
+      ]
+    },
+    {
+      "id": "cloudDrift",
+      "kind": "idle",
+      "target": "puff",
+      "motion": "drift",
+      "amplitude": 9,
+      "period": [
+        16,
+        24
+      ]
+    },
+    {
+      "id": "moonBreath",
+      "kind": "idle",
+      "target": "moonHalo",
+      "motion": "pulse",
+      "amplitude": 0.07,
+      "period": [
+        5,
+        7
+      ]
+    },
+    {
+      "id": "windowSparks",
+      "kind": "particles",
+      "emitter": {
+        "shape": "spark",
+        "colors": [
+          "$3",
+          "$4"
+        ],
+        "count": [
+          8,
+          12
+        ],
+        "speed": [
+          20,
+          60
+        ],
+        "angle": -90,
+        "spread": 80,
+        "gravity": 45,
+        "drag": 0.4,
+        "life": [
+          0.5,
+          0.95
+        ],
+        "size": [
+          1.6,
+          2.6
+        ],
+        "sizeEnd": 0.4,
+        "blend": "add"
+      }
+    },
+    {
+      "id": "rocket",
+      "kind": "particles",
+      "emitter": {
+        "shape": "streak",
+        "colors": [
+          "#ffeccc"
+        ],
+        "count": 1,
+        "angle": -90,
+        "spread": 18,
+        "speed": [
+          250,
+          300
+        ],
+        "gravity": 100,
+        "drag": 0.8,
+        "life": [
+          0.95,
+          1.2
+        ],
+        "size": [
+          1.2,
+          1.6
+        ],
+        "trail": 0.05,
+        "blend": "add",
+        "onDeath": "burst"
+      }
+    },
+    {
+      "id": "burst",
+      "kind": "particles",
+      "emitter": {
+        "shape": "spark",
+        "colors": [
+          "$9",
+          "$10",
+          "$11",
+          "#ffd9a8"
+        ],
+        "colorMode": "perBurst",
+        "count": [
+          70,
+          90
+        ],
+        "speed": [
+          55,
+          135
+        ],
+        "spread": 360,
+        "gravity": 30,
+        "drag": 0.3,
+        "life": [
+          1.3,
+          2.1
+        ],
+        "size": [
+          1.8,
+          2.8
+        ],
+        "sizeEnd": 0.35,
+        "blend": "add",
+        "onDeath": "crackle"
+      }
+    },
+    {
+      "id": "crackle",
+      "kind": "particles",
+      "emitter": {
+        "shape": "circle",
+        "colors": [
+          "#fff3d6"
+        ],
+        "count": 1,
+        "speed": [
+          0,
+          6
+        ],
+        "spread": 360,
+        "gravity": 20,
+        "life": [
+          0.2,
+          0.45
+        ],
+        "size": [
+          1,
+          1.6
+        ],
+        "blend": "add",
+        "opacity": 0.8
+      }
+    }
+  ],
+  "onStepComplete": [
+    {
+      "type": "glow",
+      "target": "element",
+      "peak": 1,
+      "duration": 1.2,
+      "delay": 0.08
+    },
+    {
+      "type": "particles",
+      "emitter": "windowSparks",
+      "at": "element",
+      "delay": 0.12
+    },
+    {
+      "type": "pulse",
+      "target": "element",
+      "scale": 1.035,
+      "duration": 0.5,
+      "delay": 0.05
+    }
+  ],
+  "onStepUndo": [
+    {
+      "type": "pulse",
+      "target": "element",
+      "scale": 0.97,
+      "duration": 0.4
+    }
+  ],
+  "milestones": [
+    {
+      "at": 0.5,
+      "effects": [
+        {
+          "type": "particles",
+          "emitter": "rocket",
+          "at": "area",
+          "area": [
+            200,
+            302,
+            80,
+            2
+          ]
+        }
+      ]
+    }
+  ],
+  "finale": {
+    "duration": 3,
+    "effects": [
+      {
+        "type": "particles",
+        "emitter": "rocket",
+        "at": "area",
+        "area": [
+          50,
+          302,
+          380,
+          2
+        ],
+        "repeat": 10,
+        "interval": 0.28
+      },
+      {
+        "type": "flash",
+        "color": "#ffecc2",
+        "peak": 0.06,
+        "duration": 1.2,
+        "delay": 1
+      },
+      {
+        "type": "glow",
+        "target": "glow",
+        "peak": 0.7,
+        "duration": 1.6,
+        "delay": 0.9
+      }
+    ]
+  }
+}
