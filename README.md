@@ -19,10 +19,19 @@ supabase/
 
 ## Setup
 
-1. Run the migration in your Supabase project, and set the auth redirect URL. Both steps are in [`supabase/README.md`](supabase/README.md).
+1. Run the migration in your Supabase project and set up email + password auth (turn **Confirm email** off for now). Both steps are in [`supabase/README.md`](supabase/README.md).
 2. Create `apps/web/.env.local` from `apps/web/.env.example` (it is git-ignored):
    `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
 3. `pnpm install && pnpm dev`, then open http://localhost:3000. You'll be sent to `/sign-in`.
+
+## Sign-in flow
+
+- **`/sign-in`** has two tabs, **Sign in** (`signInWithPassword`) and **Create account** (`signUp`, password at least 8 characters). Errors are shown in plain language: wrong email or password, email already registered, password too short, too many attempts.
+- With **Confirm email** off in Supabase, a new account is signed in right away and goes to `/tasks` (or to the page it was sent from, via `?next=`).
+- **Forgot password?** is shown but disabled, marked "Coming soon", until email sending is set up.
+- **Middleware** (`apps/web/middleware.ts`) refreshes the session cookie and sends signed-out visitors from `/tasks/*` to `/sign-in?next=…`. Signed-in visitors to `/sign-in` go to `/tasks`.
+- **Sign out** is in the account menu (a POST to `/auth/sign-out`).
+- **`/auth/callback`** stays in place for email links and Google sign-in later.
 
 ## Commands (repo root)
 

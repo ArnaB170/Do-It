@@ -11,13 +11,14 @@
 
 **CLI:** `supabase link --project-ref <ref>`, then `supabase db push` (from the repo root).
 
-## Auth settings for magic links
+## Auth settings (email + password)
 
-In **Authentication → URL Configuration**:
-- **Site URL:** `http://localhost:3000` while developing (your production URL later).
-- **Redirect URLs:** add `http://localhost:3000/auth/callback` (and the production equivalent).
+The web app signs people in with **email and password**:
+- **Authentication → Providers → Email:** keep **Email** enabled, and turn **Confirm email** **off** for now (email sending isn't set up). A new account is then signed in immediately.
+- **Authentication → Providers → Email → Minimum password length:** set it to **8** to match the app. The app also checks this before sending.
+- **Authentication → URL Configuration:** set **Site URL** to `http://localhost:3000` while developing. Keep `http://localhost:3000/auth/callback` in **Redirect URLs**: `/auth/callback` stays in the app for email links (confirmation, password reset) and Google sign-in later.
 
-**Authentication → Providers → Email** must be enabled. It is by default.
+If you turn **Confirm email** on later, sign-up shows "confirm it from the email we sent" instead of signing in, and the confirmation link lands on `/auth/callback`.
 
 ## Test the migration locally (optional)
 

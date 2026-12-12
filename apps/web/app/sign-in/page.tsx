@@ -10,8 +10,8 @@ export default function SignInPage() {
     <main className={s.page}>
       <div className={s.card}>
         <div className={s.brand}><span className={s.mark} aria-hidden="true" /> Do-It</div>
-        <h1 className={s.title}>Sign in</h1>
-        <p className={s.sub}>We&rsquo;ll email you a sign-in link. No password needed.</p>
+        <h1 className={s.title}>Welcome</h1>
+        <p className={s.sub}>Sign in or create an account to save your tasks.</p>
         <Suspense>
           <SignInForm configured={!!supabaseEnv()} />
         </Suspense>
