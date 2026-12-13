@@ -10,3 +10,9 @@ next-env.d.ts
 # supabase cli
 supabase/.temp
 supabase/.branches
+
+# Android signing keys: never commit
+*.keystore
+*.jks
+!**/debug.keystore
+keystore.b64

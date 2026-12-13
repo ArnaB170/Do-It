@@ -7,7 +7,9 @@ apps/
   web/                  Next.js app: /tasks (signed in), /sign-in, /demo, /embed and /embed/wallpaper (for the app's WebViews), and the web renderer
     lib/scene-renderer/   React + SVG + GSAP + canvas: draws and animates what scene-core computes
     lib/supabase/         @supabase/ssr clients + middleware (session refresh, protected routes)
-  mobile/               Expo app (Expo Router, runs in Expo Go): sign-in, tasks, create, task detail   (see apps/mobile/README.md)
+  mobile/               Expo app (Expo Router; Expo Go or the APK from GitHub Releases): sign-in, tasks, create, task detail, wallpaper   (see apps/mobile/README.md)
+.github/workflows/
+  android-release.yml   builds the Android APK and publishes it on a `v*` tag
 packages/
   scene-core/           platform-independent engine logic (TypeScript + Zod only), shared by web and mobile
   themes/               theme configs (bonsai, night-skyline, potion-jar, constellation) + check:themes

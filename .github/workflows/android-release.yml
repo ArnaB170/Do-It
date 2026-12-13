@@ -1,0 +1,143 @@
+# Builds the Do-It Android app (APK) and publishes it on the repository's Releases page.
+#
+#   Release:  git tag v0.2.0 && git push origin v0.2.0   → Release "Do-It 0.2.0" with Do-It-0.2.0.apk
+#   Test run: Actions → "Android release" → Run workflow   → APK attached to the run as an artifact
+#
+# Repository secrets (Settings → Secrets and variables → Actions → New repository secret):
+#   EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY, EXPO_PUBLIC_WEB_URL   (public values, baked into the app)
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD   (your signing key)
+# Without the keystore secrets the APK is signed with a throwaway debug key: it installs, but later
+# versions signed with a different key can't update it in place.
+
+name: Android release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the Release and upload the APK
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      CI: "1"
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        working-directory: .
+        run: pnpm install --frozen-lockfile
+
+      - name: Version from tag
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION=${V%%-*}" >> "$GITHUB_ENV"
+          echo "ANDROID_VERSION_CODE=$(( GITHUB_RUN_NUMBER + 100 ))" >> "$GITHUB_ENV"
+
+      - name: Write app .env
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          WEB_URL: ${{ secrets.EXPO_PUBLIC_WEB_URL }}
+        run: |
+          if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_ANON_KEY" ]]; then
+            echo "::error::Add the EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY repository secrets."; exit 1
+          fi
+          {
+            echo "EXPO_PUBLIC_SUPABASE_URL=$SUPABASE_URL"
+            echo "EXPO_PUBLIC_SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+            echo "EXPO_PUBLIC_WEB_URL=${WEB_URL:-https://doit-pink.vercel.app}"
+          } > .env
+
+      - name: Signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/doit-release.keystore"
+            {
+              echo "DOIT_KEYSTORE_FILE=$RUNNER_TEMP/doit-release.keystore"
+              echo "DOIT_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "DOIT_KEY_ALIAS=$KEY_ALIAS"
+              echo "DOIT_KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "Signing with your release key."
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: signing with a debug key (fine for testing, not for updates)."
+          fi
+
+      - name: Check the app
+        working-directory: .
+        run: pnpm --filter @do-it/mobile typecheck && pnpm --filter @do-it/mobile test
+
+      - name: Generate the Android project
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Build APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Name the APK
+        id: apk
+        shell: bash
+        run: |
+          OUT="Do-It-${{ steps.ver.outputs.version }}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$OUT"
+          echo "name=$OUT" >> "$GITHUB_OUTPUT"
+          echo "path=apps/mobile/$OUT" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum "$OUT" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Do-It ${{ steps.ver.outputs.version }}
+          files: ${{ steps.apk.outputs.path }}
+          body: |
+            Android app for Do-It.
+
+            **Install:** open this page on your Android phone, tap **${{ steps.apk.outputs.name }}** under Assets, then open the downloaded file. Allow "Install unknown apps" for your browser if Android asks.
+
+            SHA-256: `${{ steps.apk.outputs.sha }}`
+
+      - name: Upload APK (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Do-It-${{ steps.ver.outputs.version }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 14

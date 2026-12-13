@@ -1,6 +1,6 @@
 /**
- * Writes the PNG to the app cache and saves it to the gallery (write-only permission), falling back to
- * the share sheet when the gallery isn't available (e.g. a permission or Expo Go limitation).
+ * Wallpaper file handling: write the PNG to the app cache, save it to the gallery (write-only permission),
+ * or fall back to the share sheet when the gallery isn't available (e.g. a permission or Expo Go limitation).
  */
 import { Platform } from "react-native";
 import { File, Paths } from "expo-file-system";
@@ -19,39 +19,32 @@ export async function writePng(base64: string): Promise<File> {
   return file;
 }
 
+export function removeFile(uri: string) {
+  try { const f = new File(uri); if (f.exists) f.delete(); } catch { /* the OS clears the cache anyway */ }
+}
+
 export async function shareFile(uri: string): Promise<boolean> {
   if (!(await Sharing.isAvailableAsync())) return false;
   await Sharing.shareAsync(uri, { mimeType: "image/png", dialogTitle: "Save or set as wallpaper", UTI: "public.png" });
   return true;
 }
 
-export async function saveWallpaper(base64: string): Promise<SaveOutcome> {
-  let file: File;
-  try {
-    file = await writePng(base64);
-  } catch {
-    return { kind: "failed", message: "Couldn't write the image to storage." };
-  }
-
+/** Saves an already-written PNG to the gallery; falls back to the share sheet if the gallery fails. */
+export async function saveFileToGallery(uri: string): Promise<SaveOutcome> {
   let galleryError: unknown = null;
   try {
     // Write-only: the app never asks to read your photos. Android 13+: photos only.
     const perm = await MediaLibrary.requestPermissionsAsync(true, Platform.OS === "android" ? ["photo"] : undefined);
-    if (!perm.granted) return { kind: "denied", canAskAgain: perm.canAskAgain, fileUri: file.uri };
-    await MediaLibrary.Asset.create(file.uri);
-    cleanup(file);
+    if (!perm.granted) return { kind: "denied", canAskAgain: perm.canAskAgain, fileUri: uri };
+    await MediaLibrary.Asset.create(uri);
+    removeFile(uri);
     return { kind: "gallery" };
   } catch (e) {
     galleryError = e;
   }
-
   // Gallery unavailable here: offer the share sheet instead (user can pick "Save to device" / Photos / Set as).
   try {
-    if (await shareFile(file.uri)) return { kind: "shared" };
+    if (await shareFile(uri)) return { kind: "shared" };
   } catch { /* fall through */ }
   return { kind: "failed", message: galleryError instanceof Error ? galleryError.message : "Couldn't save the image." };
-}
-
-function cleanup(file: File) {
-  try { if (file.exists) file.delete(); } catch { /* cache is cleared by the OS anyway */ }
 }
