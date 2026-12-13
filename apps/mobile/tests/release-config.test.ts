@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 const signing = require("../plugins/with-release-signing.js") as { apply: (src: string) => string };
@@ -45,7 +45,6 @@ describe("release signing plugin", () => {
 
 describe("app.config.js", () => {
   const base = { name: "Do-It", version: "0.1.0", android: { package: "com.arnabsen.doit", versionCode: 1 }, plugins: [] };
-  beforeEach(() => { delete process.env.APP_VERSION; delete process.env.ANDROID_VERSION_CODE; });
   afterEach(() => { delete process.env.APP_VERSION; delete process.env.ANDROID_VERSION_CODE; });
   it("keeps app.json values locally", () => {
     const c = appConfig({ config: structuredClone(base) });

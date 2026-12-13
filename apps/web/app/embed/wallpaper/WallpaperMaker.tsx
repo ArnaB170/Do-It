@@ -20,6 +20,20 @@ const SETTLE_MS = 1200;
 const send = (msg: string) => window.ReactNativeWebView?.postMessage(msg);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Polls (with timers, not animation frames: a hidden WebView may not paint) until get() returns a value. */
+async function waitFor<T>(get: () => T | null | undefined, timeoutMs: number): Promise<T | null> {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const v = get();
+    if (v) return v;
+    if (Date.now() > end) return null;
+    await sleep(50);
+  }
+}
+
+/** How long "export" waits for the task data and for the scene to be drawn. */
+const WAIT_MS = 8000;
+
 function themeFor(id: string): unknown {
   return Object.prototype.hasOwnProperty.call(themes, id) ? themes[id as keyof typeof themes] : undefined;
 }
@@ -77,9 +91,15 @@ export function WallpaperMaker() {
       if (busy.current) return;
       busy.current = true;
       try {
-        const s = sceneRef.current;
-        const box = boxRef.current;
-        if (!s || !box) throw new Error("No task data yet.");
+        // The host sends the scene and "export" back to back, so the scene may not be drawn yet
+        // (React renders it on the next tick), or, on some WebViews, may not even have arrived.
+        const s = await waitFor(() => sceneRef.current, WAIT_MS);
+        if (!s) throw new Error("No task data yet.");
+        const box = await waitFor(() => {
+          const el = boxRef.current;
+          return el && el.dataset.shown === String(shownAt.current) && el.querySelector("svg") ? el : null;
+        }, WAIT_MS);
+        if (!box) throw new Error("The scene did not render.");
         const wait = shownAt.current + SETTLE_MS - Date.now();
         if (wait > 0) await sleep(wait);
         const svg = box.querySelector("svg");
@@ -135,7 +155,7 @@ export function WallpaperMaker() {
   return (
     <main style={{ position: "fixed", inset: 0, overflow: "hidden" }}>
       {scene && layout && (
-        <div ref={boxRef} style={{ width: layout.scene.w / dpr, maxWidth: "none" }}>
+        <div ref={boxRef} data-shown={shownAt.current} style={{ width: layout.scene.w / dpr, maxWidth: "none" }}>
           {/* key: a new message gives a fresh frozen render (no transition from the previous one) */}
           <ProgressScene
             key={shownAt.current}
