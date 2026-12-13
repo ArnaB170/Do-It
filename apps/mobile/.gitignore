@@ -1,0 +1,13 @@
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+# Generated native projects (Continuous Native Generation)
+/ios
+/android
+# Env (keys live only on your machine)
+.env
+.env.*
+!.env.example
+*.tsbuildinfo

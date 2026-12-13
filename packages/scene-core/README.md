@@ -5,18 +5,19 @@ Platform-independent engine logic for Do-It progress scenes, written in plain Ty
 - config validation and the fallback theme (`validate.ts`, `fallback.ts`);
 - the safe expression language (`expr.ts`);
 - derived state (`progress`, `timeUsed`, `pace`), conditions and step-to-element mapping (`derive.ts`);
+- status for task UIs: `paceStatus(derived)` returns the pace kind, label and tone (complete, past the deadline, falling behind < −20%, slightly behind < −5%, ahead > +5%, otherwise on track); `timeLeft(end, now)` and `formatTimeLeft()` give the countdown (`status.ts`). Mobile uses these; web keeps its own copy for now;
 - layouts (tree, grid, scatter, path), cells and slots (`layouts.ts`, `cells.ts`, `slots.ts`), link geometry (`links.ts`);
 - driver math for bindings, fills, followers, emitter rates and the events between two states (`drivers.ts`);
 - paint resolution and plain-text handling (`paint.ts`, `text.ts`).
 
-A renderer turns these plain numbers and strings into pixels. The web renderer (React + SVG + GSAP + canvas) lives in `apps/web/lib/scene-renderer`. A future React Native renderer can reuse everything here.
+A renderer turns these plain numbers and strings into pixels. The web renderer (React + SVG + GSAP + canvas) lives in `apps/web/lib/scene-renderer`. The mobile app (`apps/mobile`) already uses `derive` and `status.ts`; a future React Native renderer can reuse the rest.
 
 **Purity guard:** `src` is type-checked with `lib: ["ES2022"]` and no ambient types, so `window`, `document` and canvas don't exist there. `tests/purity.test.ts` also fails on any import other than relative modules and `zod`, and on browser globals.
 
 Every theme is **pure JSON** (`ThemeConfig`). The engine contains no theme-specific code. If a theme needs something new, add a reusable primitive here (and draw it in the renderer), then document it below.
 
 ```bash
-pnpm --filter @do-it/scene-core test       # expressions, limits, primitives, purity
+pnpm --filter @do-it/scene-core test       # expressions, limits, primitives, status, purity
 pnpm --filter @do-it/scene-core typecheck
 ```
 

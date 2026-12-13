@@ -7,15 +7,16 @@ apps/
   web/                  Next.js app: /tasks (signed in), /sign-in, /demo, and the web renderer
     lib/scene-renderer/   React + SVG + GSAP + canvas: draws and animates what scene-core computes
     lib/supabase/         @supabase/ssr clients + middleware (session refresh, protected routes)
+  mobile/               Expo app (Expo Router, runs in Expo Go): sign-in, tasks, create, task detail   (see apps/mobile/README.md)
 packages/
-  scene-core/           platform-independent engine logic (TypeScript + Zod only), shared with a future Expo app
+  scene-core/           platform-independent engine logic (TypeScript + Zod only), shared by web and mobile
   themes/               theme configs (bonsai, night-skyline, potion-jar, constellation) + check:themes
-  data/                 typed Supabase data access (tasks, steps, profiles), shared with a future Expo app
+  data/                 typed Supabase data access (tasks, steps, profiles), shared by web and mobile
 supabase/
   migrations/           SQL schema with RLS, triggers and RPCs   (see supabase/README.md)
 ```
 
-`apps/web` imports `@do-it/scene-core` and `@do-it/themes` (TypeScript source, through `transpilePackages`).
+`apps/web` imports `@do-it/scene-core` and `@do-it/themes` (TypeScript source, through `transpilePackages`). `apps/mobile` imports all three packages, and Metro resolves them through pnpm's symlinks without extra config.
 
 ## Setup
 
@@ -23,6 +24,7 @@ supabase/
 2. Create `apps/web/.env.local` from `apps/web/.env.example` (it is git-ignored):
    `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`).
 3. `pnpm install && pnpm dev`, then open http://localhost:3000. You'll be sent to `/sign-in`.
+4. Mobile: create `apps/mobile/.env` from `apps/mobile/.env.example` (same URL and anon key, named `EXPO_PUBLIC_*`), then run `pnpm --filter @do-it/mobile start` and scan the QR code with Expo Go. See [`apps/mobile/README.md`](apps/mobile/README.md).
 
 ## Sign-in flow
 
@@ -38,9 +40,10 @@ supabase/
 ```bash
 pnpm install
 pnpm dev            # http://localhost:3000/demo
+pnpm --filter @do-it/mobile start   # Expo dev server (QR code for Expo Go)
 pnpm build          # turbo: builds apps/web
-pnpm typecheck      # all packages
-pnpm test           # scene-core, themes, data (queries, validation, purity), web (text safety)
+pnpm typecheck      # all packages and apps (web + mobile)
+pnpm test           # scene-core, themes, data (queries, validation, purity), web (text safety), mobile (storage, auth errors, optimistic steps)
 pnpm check:themes   # validates every theme
 pnpm gen:themes     # re-generates the demo theme JSON from packages/themes/scripts
 ```

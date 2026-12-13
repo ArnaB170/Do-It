@@ -16,3 +16,4 @@ export { toPlainText, fillText, type TextValues } from "./text";
 export { resolvePaint, solidPaint } from "./paint";
 export * from "./drivers";
 export { computeLinks, type LinkInfo } from "./links";
+export { paceStatus, timeLeft, formatTimeLeft, type PaceStatus, type PaceTone, type PaceKind, type TimeLeft } from "./status";
