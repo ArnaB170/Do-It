@@ -58,11 +58,14 @@ const toDate = (v: string | number): Date | null => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
-/** Returns null for anything that is not a JSON string of the expected shape. Never throws. */
-export function parseSceneMessage(raw: unknown): SceneMessage | null {
-  if (typeof raw !== "string" || raw.length === 0 || raw.length > EMBED_MAX_CHARS) return null;
-  let json: unknown;
-  try { json = JSON.parse(raw); } catch { return null; }
+/** Parses a raw message to JSON, or undefined if it is not a string of acceptable size / valid JSON. */
+export function parseJsonMessage(raw: unknown): unknown {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > EMBED_MAX_CHARS) return undefined;
+  try { return JSON.parse(raw); } catch { return undefined; }
+}
+
+/** Validates an already-parsed scene object (shared by /embed and /embed/wallpaper). */
+export function sceneFromJson(json: unknown): SceneMessage | null {
   const parsed = MessageSchema.safeParse(json);
   if (!parsed.success) return null;
   const m = parsed.data;
@@ -83,6 +86,12 @@ export function parseSceneMessage(raw: unknown): SceneMessage | null {
   const title = m.title === undefined ? undefined : toPlainText(m.title, LIMITS.textLength) || undefined;
 
   return { themeId: m.themeId, steps, deadline: { start, end }, now, title };
+}
+
+/** Returns null for anything that is not a JSON string of the expected shape. Never throws. */
+export function parseSceneMessage(raw: unknown): SceneMessage | null {
+  const json = parseJsonMessage(raw);
+  return json === undefined ? null : sceneFromJson(json);
 }
 
 /** Builds the JSON string a host sends. Shared so host and page agree on the shape. */

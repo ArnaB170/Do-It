@@ -9,7 +9,8 @@ Platform-independent engine logic for Do-It progress scenes, written in plain Ty
 - layouts (tree, grid, scatter, path), cells and slots (`layouts.ts`, `cells.ts`, `slots.ts`), link geometry (`links.ts`);
 - driver math for bindings, fills, followers, emitter rates and the events between two states (`drivers.ts`);
 - paint resolution and plain-text handling (`paint.ts`, `text.ts`);
-- the message format between the app and the web `/embed` page: `encodeSceneMessage` (app side) and `parseSceneMessage` (page side). The page ignores anything that isn't a JSON string of the expected shape; labels and titles become plain text, step ids are de-duplicated, and steps are capped at 200 (`embed.ts`).
+- the message format between the app and the web `/embed` page: `encodeSceneMessage` (app side) and `parseSceneMessage` (page side). The page ignores anything that isn't a JSON string of the expected shape; labels and titles become plain text, step ids are de-duplicated, and steps are capped at 200 (`embed.ts`);
+- the wallpaper format and layout: `parseWallpaperScene` / `encodeWallpaperScene` (scene + `width`, `height`, `safeTop`, capped at 4096 px), `parseWallpaperResult` (the app accepts only a base64 PNG), `wallpaperLayout` (top 25% empty, scene, text panel above the bottom 9%), and `pickWallpaperSteps` (unchecked first, at most 6, then "+N more") (`wallpaper.ts`).
 
 A renderer turns these plain numbers and strings into pixels. The web renderer (React + SVG + GSAP + canvas) lives in `apps/web/lib/scene-renderer`. The mobile app (`apps/mobile`) already uses `derive` and `status.ts`; a future React Native renderer can reuse the rest.
 
@@ -18,7 +19,7 @@ A renderer turns these plain numbers and strings into pixels. The web renderer (
 Every theme is **pure JSON** (`ThemeConfig`). The engine contains no theme-specific code. If a theme needs something new, add a reusable primitive here (and draw it in the renderer), then document it below.
 
 ```bash
-pnpm --filter @do-it/scene-core test       # expressions, limits, primitives, status, embed messages, purity
+pnpm --filter @do-it/scene-core test       # expressions, limits, primitives, status, embed + wallpaper messages, purity
 pnpm --filter @do-it/scene-core typecheck
 ```
 

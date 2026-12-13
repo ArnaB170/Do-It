@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 
-// /embed is shown inside the mobile app's WebView. Lock it down: only this site's own scripts,
+// /embed and /embed/wallpaper are shown inside the mobile app's WebView. Lock it down: only this site's own scripts,
 // styles, fonts and images; no network calls to other hosts (so no Supabase); no referrer.
 // Next.js needs inline scripts for hydration, and dev mode needs eval for fast refresh.
 const embedCsp = [
@@ -22,7 +22,8 @@ const nextConfig = {
   async headers() {
     return [
       {
-        source: "/embed",
+        // /embed and /embed/wallpaper
+        source: "/embed/:path*",
         headers: [
           { key: "Content-Security-Policy", value: embedCsp },
           { key: "Referrer-Policy", value: "no-referrer" },

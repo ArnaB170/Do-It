@@ -32,6 +32,17 @@
           "resizeMode": "contain",
           "backgroundColor": "#0e0f11"
         }
+      ],
+      "expo-sharing",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": false,
+          "savePhotosPermission": "Do-It saves wallpaper images of your tasks to your photo library.",
+          "granularPermissions": [
+            "photo"
+          ]
+        }
       ]
     ],
     "experiments": {

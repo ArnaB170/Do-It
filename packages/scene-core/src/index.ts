@@ -17,4 +17,5 @@ export { resolvePaint, solidPaint } from "./paint";
 export * from "./drivers";
 export { computeLinks, type LinkInfo } from "./links";
 export { paceStatus, timeLeft, formatTimeLeft, type PaceStatus, type PaceTone, type PaceKind, type TimeLeft } from "./status";
-export { parseSceneMessage, encodeSceneMessage, EMBED_READY, EMBED_MAX_STEPS, EMBED_MAX_CHARS, type SceneMessage, type SceneMessageInput } from "./embed";
+export { parseSceneMessage, parseJsonMessage, sceneFromJson, encodeSceneMessage, EMBED_READY, EMBED_MAX_STEPS, EMBED_MAX_CHARS, type SceneMessage, type SceneMessageInput } from "./embed";
+export { parseWallpaperScene, encodeWallpaperScene, parseWallpaperResult, wallpaperLayout, pickWallpaperSteps, clampWallpaperSize, WALLPAPER_EXPORT, WALLPAPER_MAX_SIDE, WALLPAPER_MIN_SIDE, WALLPAPER_MAX_STEPS, type WallpaperScene, type WallpaperResult, type WallpaperLayout, type Rect } from "./wallpaper";

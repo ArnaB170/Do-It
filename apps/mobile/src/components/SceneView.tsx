@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import type { ShouldStartLoadRequest } from "react-native-webview/lib/WebViewTypes";
 import { useIsFocused } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { EMBED_READY, encodeSceneMessage, validateTheme } from "@do-it/scene-core";
 import { isThemeId, type ThemeId } from "@do-it/data";
 import { themes } from "@do-it/themes";
-import { embedTarget, isAllowedUrl } from "@/lib/embed-url";
+import { embedTarget } from "@/lib/embed-url";
+import { fromTarget, lockedWebViewProps } from "@/lib/locked-webview";
 import { ProgressBar } from "@/components/ui";
 import { colors, font, radius, space } from "@/lib/theme";
 
@@ -84,7 +84,7 @@ export function SceneView({ themeId, steps, deadline, title, progress }: Props) 
   const retry = () => { readyRef.current = false; setStatus(TARGET ? "loading" : "unconfigured"); setAttempt((n) => n + 1); };
 
   const onMessage = (e: WebViewMessageEvent) => {
-    if (!TARGET || !isAllowedUrl(e.nativeEvent.url, TARGET.origin)) return;
+    if (!TARGET || !fromTarget(e.nativeEvent.url, TARGET)) return;
     if (e.nativeEvent.data === EMBED_READY) {
       readyRef.current = true;
       setStatus("ready");
@@ -92,7 +92,6 @@ export function SceneView({ themeId, steps, deadline, title, progress }: Props) 
     }
   };
 
-  const onShouldStart = (req: ShouldStartLoadRequest) => !!TARGET && isAllowedUrl(req.url, TARGET.origin);
   const fail = () => { readyRef.current = false; setStatus("error"); };
 
   const showWeb = !!TARGET && awake && status !== "error";
@@ -106,34 +105,8 @@ export function SceneView({ themeId, steps, deadline, title, progress }: Props) 
           source={{ uri: TARGET.embedUrl }}
           style={[styles.web, { opacity: status === "ready" ? 1 : 0 }]}
           containerStyle={styles.web}
-          // Navigation: this origin only. react-native-webview opens URLs that fail originWhitelist in the
-          // phone's browser (Linking.openURL), and its match is a prefix test (so "…vercel.app.evil.com"
-          // would pass). So the whitelist lets every request reach onShouldStart, and onShouldStart does the
-          // exact origin check and blocks everything else outright: nothing is opened anywhere.
-          originWhitelist={["*"]}
-          onShouldStartLoadWithRequest={onShouldStart}
-          setSupportMultipleWindows={false}
-          javaScriptCanOpenWindowsAutomatically={false}
-          // No files, no mixed content, no shared or third-party cookies, nothing persisted.
-          allowFileAccess={false}
-          allowFileAccessFromFileURLs={false}
-          allowUniversalAccessFromFileURLs={false}
-          mixedContentMode="never"
-          incognito
-          sharedCookiesEnabled={false}
-          thirdPartyCookiesEnabled={false}
-          // Behaves like a picture, not a browser.
-          scrollEnabled={false}
-          bounces={false}
-          overScrollMode="never"
-          setBuiltInZoomControls={false}
-          allowsLinkPreview={false}
-          allowsBackForwardNavigationGestures={false}
-          textInteractionEnabled={false}
-          showsHorizontalScrollIndicator={false}
-          showsVerticalScrollIndicator={false}
-          allowsInlineMediaPlayback={false}
-          mediaPlaybackRequiresUserAction
+          // Same locked-down rules as every embedded page (see lib/locked-webview).
+          {...lockedWebViewProps(TARGET)}
           onMessage={onMessage}
           onError={fail}
           onHttpError={fail}

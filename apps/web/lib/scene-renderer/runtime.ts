@@ -108,6 +108,8 @@ export class SceneRuntime {
     private theme: ThemeConfig,
     private reduced: boolean,
     private prefix: string,
+    /** Still-image mode: no idle motion at all (reduced motion still allows twinkle/flicker); ambient particles stay on. */
+    private frozen = false,
   ) {
     for (const l of theme.layers) {
       this.layersById.set(l.id, l);
@@ -603,7 +605,7 @@ export class SceneRuntime {
       if (layer.kind !== "idle") continue;
       let runs = this.idleRuns.get(layer.id);
       if (!runs) { runs = new Map(); this.idleRuns.set(layer.id, runs); }
-      const allowed = !this.reduced || layer.motion === "twinkle" || layer.motion === "flicker";
+      const allowed = !this.frozen && (!this.reduced || layer.motion === "twinkle" || layer.motion === "flicker");
       const active = allowed && (layer.when === undefined || (d ? evaluateCondition(layer.when, d) : false));
       if (!active) {
         for (const stop of runs.values()) stop();
@@ -697,7 +699,7 @@ export class SceneRuntime {
     if (!this.particles) return;
     for (const l of this.theme.layers) {
       if (l.kind !== "particles" || !l.continuous) continue;
-      const active = !this.reduced && evaluateCondition(l.continuous.when, d);
+      const active = (this.frozen || !this.reduced) && evaluateCondition(l.continuous.when, d);
       const rate = continuousRate(l, d);
       this.particles.setContinuous(l.id, active && rate > 0, rate, l.continuous.area);
     }

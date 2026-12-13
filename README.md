@@ -4,7 +4,7 @@ Do-It is a productivity app where each task shows an animated scene that advance
 
 ```
 apps/
-  web/                  Next.js app: /tasks (signed in), /sign-in, /demo, /embed (scene only, for the app's WebView), and the web renderer
+  web/                  Next.js app: /tasks (signed in), /sign-in, /demo, /embed and /embed/wallpaper (for the app's WebViews), and the web renderer
     lib/scene-renderer/   React + SVG + GSAP + canvas: draws and animates what scene-core computes
     lib/supabase/         @supabase/ssr clients + middleware (session refresh, protected routes)
   mobile/               Expo app (Expo Router, runs in Expo Go): sign-in, tasks, create, task detail   (see apps/mobile/README.md)
@@ -39,7 +39,18 @@ supabase/
 
 `/embed` is public and shows only the progress scene, on a transparent page. It starts empty, sends `"ready"` to the app (`window.ReactNativeWebView.postMessage`), and then draws whatever valid `scene` message arrives on `window` (iOS) or `document` (Android). Messages are checked by `parseSceneMessage` in `@do-it/scene-core`, and themes by `validateTheme`. Anything malformed is ignored, and an unknown theme falls back to the default scene.
 
-The page doesn't run the middleware, read cookies or use Supabase. Its CSP (`next.config.mjs`, `/embed` only) allows only this site's own scripts and requests. The mobile app needs it deployed to Vercel to show scenes.
+The page doesn't run the middleware, read cookies or use Supabase. Its CSP (`next.config.mjs`, `/embed` routes only) allows only this site's own scripts and requests. The mobile app needs it deployed to Vercel to show scenes.
+
+## `/embed/wallpaper` (lock-screen image for the mobile app)
+
+`/embed/wallpaper` takes the same scene message plus `{ width, height, safeTop }` in device pixels (checked by `parseWallpaperScene`). It renders the scene with `<ProgressScene frozen>`: every state is at its final value for the current progress, with no transitions or idle motion. On `"export"` it builds the image on a canvas (`app/embed/wallpaper/compose.ts`):
+
+- The scene SVG becomes an image, with CSS-variable fonts replaced by plain font names. The particle canvas is drawn on top.
+- A blurred copy of the scene fills the background.
+- The top 25% stays empty for the clock and notifications.
+- Below the scene, a dark panel shows the title, due date, countdown and pace, progress % and bar, and up to 6 steps (unchecked first, then "+N more"). All of this text is drawn directly on the canvas.
+
+The PNG goes back as base64 in `{ type: "wallpaper", png, width, height }`. Images are capped at 4096 px on the longest side. Same rules as `/embed`: plain text only, malformed messages ignored, no cookies, no Supabase, no third-party scripts.
 
 ## Commands (repo root)
 

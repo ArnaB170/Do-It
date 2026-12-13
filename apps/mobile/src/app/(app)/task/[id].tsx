@@ -12,6 +12,7 @@ import { formatDeadline, pct, signedPct, themeName } from "@/lib/format";
 import { Button, Card, Eyebrow, Field, Pill, ProgressBar } from "@/components/ui";
 import { StepRow } from "@/components/StepRow";
 import { SceneView, type SceneStep } from "@/components/SceneView";
+import { WallpaperButton } from "@/components/WallpaperButton";
 import { colors, font, space, toneColor } from "@/lib/theme";
 
 type Load = { state: "loading" } | { state: "missing" } | { state: "error"; message: string } | { state: "ready"; task: Task };
@@ -133,6 +134,11 @@ function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boo
             </View>
           </View>
         </Card>
+
+        <WallpaperButton
+          task={{ themeId: task.themeId, title: task.title, deadlineStart: task.deadlineStart, deadlineEnd: task.deadlineEnd, steps: sceneSteps }}
+          onError={toast.error}
+        />
 
         <Card style={{ gap: space.xs }}>
           <View style={styles.stepsHead}>

@@ -40,14 +40,17 @@ src/
     (app)/index.tsx         tasks list (pull to refresh, empty state, sign out)
     (app)/new.tsx           create task (native date/time pickers)
     (app)/task/[id].tsx     task detail (countdown, progress, pace, steps)
-  components/               ui.tsx (Button, Field, Card, ProgressBar…), StepRow, DeadlinePicker, Logo, SceneView
+  components/               ui.tsx (Button, Field, Card, ProgressBar…), StepRow, DeadlinePicker, Logo, SceneView, WallpaperButton
   lib/
     supabase.ts             client: SecureStore session, foreground auto-refresh, detectSessionInUrl: false
     chunked-storage.ts      splits the session into small SecureStore entries (unit-tested)
     session.tsx             session context + sign out
     step-store.ts           optimistic tick/add/rename/delete with rollback (unit-tested)
     auth-errors.ts          friendly auth error copy (unit-tested)
-    embed-url.ts            exact-origin checks for the scene WebView (unit-tested)
+    embed-url.ts            exact-origin checks for embedded pages (unit-tested)
+    locked-webview.ts       the shared WebView security props (unit-tested)
+    wallpaper-request.ts    screen size + wallpaper message (unit-tested)
+    save-wallpaper.ts       write PNG, save to gallery, share fallback
     theme.ts                colours and spacing from the website's dark theme
 ```
 
@@ -74,6 +77,19 @@ src/
 
 The `/embed` page has to be deployed: the phone loads it from the live website, not from your computer.
 
+## Save as wallpaper (`WallpaperButton`)
+
+The task screen has a **Save as wallpaper** button. Here's what happens when you tap it:
+
+1. A hidden WebView loads `${EXPO_PUBLIC_WEB_URL}/embed/wallpaper`. It uses the same locked-down rules as `SceneView`, from `lib/locked-webview.ts`.
+2. When the page says `"ready"`, the app sends the scene message plus the screen's physical size (`Dimensions.get("screen")` × scale, in portrait) and the status-bar height. Then it sends `"export"`.
+3. The page draws the PNG and sends it back as base64. The app checks it with `parseWallpaperResult` (it must be a real base64 PNG).
+4. The app writes the file to the cache with `expo-file-system`. It then asks `expo-media-library` for **write-only** photo permission (Android 13+: photos only) and saves the image with `Asset.create`.
+5. If permission is denied, the app explains why it's needed and offers **Open settings** or **Share instead**. If the gallery save fails for any other reason, the share sheet (`expo-sharing`) opens automatically.
+6. Afterwards, a message explains how to set the image as the lock screen wallpaper.
+
+If the page doesn't answer within 30 seconds, you get an error and nothing is saved. Unknown themes use Bonsai. The message never includes a user id, token or email.
+
 Rules the code follows:
 
 - **Data:** all of it goes through `@do-it/data`. The app has no Supabase queries of its own. It only calls `supabase.auth.*` for sign-in and sign-out.
@@ -97,10 +113,11 @@ pnpm doctor        # expo-doctor (needs internet)
 
 ## Expo Go vs a development build
 
-Everything here is in Expo Go: react-native-webview, expo-router, react-native-screens, react-native-safe-area-context, expo-secure-store, `@react-native-community/datetimepicker`, expo-haptics, expo-splash-screen and `@expo/vector-icons`. `react-native-url-polyfill` and supabase-js are plain JavaScript.
+Everything here is in Expo Go: react-native-webview, expo-file-system, expo-media-library, expo-sharing, expo-router, react-native-screens, react-native-safe-area-context, expo-secure-store, `@react-native-community/datetimepicker`, expo-haptics, expo-splash-screen and `@expo/vector-icons`. `react-native-url-polyfill` and supabase-js are plain JavaScript.
 
 You need a development build (`npx expo run:ios|android`, or `npx eas-cli@latest build --profile development`) when you:
 
 - add a native library Expo Go doesn't include (for example Skia, if the scenes are ever drawn natively, or a native Google Sign-In SDK)
+- want the gallery permission dialog to show Do-It's own name and wording. The `expo-media-library` plugin in `app.json` (write-only, photos only) only takes effect in your own build.
 - want your own app icon, name, splash screen or URL scheme on the device. Expo Go always shows its own, and the custom `doit://` scheme only works in your own build.
 - add push notifications. Remote push on Android isn't supported in Expo Go.

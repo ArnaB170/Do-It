@@ -38,6 +38,12 @@ export interface ProgressSceneProps {
   /** Task title, available to text nodes as {{title}}. Rendered as plain text. */
   title?: string;
   onValidation?: (result: ValidationResult) => void;
+  /**
+   * Still-image mode (used by /embed/wallpaper): every state is placed at its final value with no
+   * transitions and no idle motion, as if reduced motion were on. Ambient particle emitters keep
+   * running so the particle canvas has content. Off by default.
+   */
+  frozen?: boolean;
 }
 
 export function ProgressScene(props: ProgressSceneProps) {
@@ -106,13 +112,13 @@ function useGhosts(layers: Map<string, SlotLayer>) {
 
 interface Tip { key: string; x: number; y: number; labels: string[]; done: boolean[] }
 
-function SceneInner({ config, steps, deadline, now, className, label, title, onValidation }: ProgressSceneProps) {
+function SceneInner({ config, steps, deadline, now, className, label, title, onValidation, frozen = false }: ProgressSceneProps) {
   const validation = useMemo(() => validateTheme(config), [config]);
   const theme = validation.config;
   useEffect(() => { onValidation?.(validation); }, [validation, onValidation]);
 
   const derived = useMemo(() => derive(steps, deadline, now), [steps, deadline, now]);
-  const reduced = useReducedMotion();
+  const reduced = useReducedMotion() || frozen;
   const prefix = "ps" + useId().replace(/[^a-zA-Z0-9]/g, "");
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
@@ -135,12 +141,12 @@ function SceneInner({ config, steps, deadline, now, className, label, title, onV
 
   useLayoutEffect(() => {
     if (!mounted || !svgRef.current) return;
-    const rt = new SceneRuntime(svgRef.current, canvasRef.current, theme, reduced, prefix);
+    const rt = new SceneRuntime(svgRef.current, canvasRef.current, theme, reduced, prefix, frozen);
     runtimeRef.current = rt;
     return () => { rt.destroy(); runtimeRef.current = null; };
     // reduced is applied via setReduced below; recreating would replay entrances
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mounted, theme, prefix]);
+  }, [mounted, theme, prefix, frozen]);
   useLayoutEffect(() => { runtimeRef.current?.setReduced(reduced); }, [reduced]);
   useLayoutEffect(() => { runtimeRef.current?.sync({ derived, slots: slotStates, stepTargets }); });
 
