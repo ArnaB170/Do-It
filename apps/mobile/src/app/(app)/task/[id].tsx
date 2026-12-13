@@ -11,6 +11,7 @@ import { useNow } from "@/lib/useNow";
 import { formatDeadline, pct, signedPct, themeName } from "@/lib/format";
 import { Button, Card, Eyebrow, Field, Pill, ProgressBar } from "@/components/ui";
 import { StepRow } from "@/components/StepRow";
+import { SceneView, type SceneStep } from "@/components/SceneView";
 import { colors, font, space, toneColor } from "@/lib/theme";
 
 type Load = { state: "loading" } | { state: "missing" } | { state: "error"; message: string } | { state: "ready"; task: Task };
@@ -66,6 +67,13 @@ function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boo
   const left = timeLeft(deadline.end, now);
   const tone = toneColor[status.tone];
 
+  // What the scene WebView gets: saved steps only (temporary ids would make a step vanish and reappear).
+  const sceneSteps = useMemo<SceneStep[]>(
+    () => steps.filter((s) => !s.pending).map((s) => ({ id: s.id, label: s.label, done: s.done, weight: s.weight })),
+    [steps],
+  );
+  const sceneDeadline = useMemo(() => ({ start: task.deadlineStart, end: task.deadlineEnd }), [task.deadlineStart, task.deadlineEnd]);
+
   const submitAdd = () => {
     const label = next.trim();
     if (!label) return;
@@ -82,6 +90,8 @@ function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boo
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.elevated} />}
       >
+        <SceneView themeId={task.themeId} steps={sceneSteps} deadline={sceneDeadline} title={task.title} progress={d.progress} />
+
         <View style={{ gap: space.sm }}>
           <Pill tone="accent">{themeName(task.themeId)}</Pill>
           <Text style={styles.title} accessibilityRole="header">{task.title}</Text>

@@ -2,7 +2,7 @@
 
 The Do-It mobile app: Expo SDK 58, React Native 0.88, TypeScript, Expo Router. Runs in **Expo Go** on iOS and Android, so no native build is needed.
 
-The animated scenes aren't ported yet. Tasks show progress, a countdown and pace as numbers and bars.
+The task screen shows the website's animated scene in a WebView (`SceneView`). The renderer isn't ported to native.
 
 ## Run it
 
@@ -25,6 +25,7 @@ After changing `.env`, restart with a cleared cache: `pnpm start --clear`.
 |---|---|
 | `EXPO_PUBLIC_SUPABASE_URL` | Same project URL as `apps/web` |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | The anon (publishable) key, never the `service_role` key |
+| `EXPO_PUBLIC_WEB_URL` | The site that serves `/embed`: `https://doit-pink.vercel.app`. For testing against `pnpm dev`, use `http://<your-PC-LAN-IP>:3000` (plain http is only allowed for localhost and LAN IPs). |
 
 `.env` is gitignored. Expo puts `EXPO_PUBLIC_*` values into the app bundle at build time, so only put public values there. RLS protects the data.
 
@@ -39,15 +40,39 @@ src/
     (app)/index.tsx         tasks list (pull to refresh, empty state, sign out)
     (app)/new.tsx           create task (native date/time pickers)
     (app)/task/[id].tsx     task detail (countdown, progress, pace, steps)
-  components/               ui.tsx (Button, Field, Card, ProgressBar…), StepRow, DeadlinePicker, Logo
+  components/               ui.tsx (Button, Field, Card, ProgressBar…), StepRow, DeadlinePicker, Logo, SceneView
   lib/
     supabase.ts             client: SecureStore session, foreground auto-refresh, detectSessionInUrl: false
     chunked-storage.ts      splits the session into small SecureStore entries (unit-tested)
     session.tsx             session context + sign out
     step-store.ts           optimistic tick/add/rename/delete with rollback (unit-tested)
     auth-errors.ts          friendly auth error copy (unit-tested)
+    embed-url.ts            exact-origin checks for the scene WebView (unit-tested)
     theme.ts                colours and spacing from the website's dark theme
 ```
+
+## The animated scene (`SceneView`)
+
+`SceneView` loads `${EXPO_PUBLIC_WEB_URL}/embed` in a `react-native-webview` and talks to it by message. The format is defined once, in `@do-it/scene-core` (`encodeSceneMessage` / `parseSceneMessage`):
+
+1. The page posts `"ready"` once it has mounted.
+2. The app sends `{ type: "scene", themeId, steps, deadline, title, now }`, a JSON string. It sends it again whenever steps, theme, deadline or title change, so ticking a step animates the scene instead of reloading it. It also sends the clock once a minute so time-based layers keep moving.
+3. Only saved steps are sent. A step with a temporary id would disappear and reappear when its real id arrives.
+
+**Security**
+- The WebView can only load the exact origin of `EXPO_PUBLIC_WEB_URL`; every other URL is blocked, and none is opened in the phone's browser.
+- File access and mixed content are off. It runs incognito, with no shared or third-party cookies and no new windows.
+- No auth token, user id or cookie is ever sent to the page.
+- The page has its own CSP, which blocks requests to any other host.
+
+**States**
+- **Loading:** a spinner on the theme's background colour, at the theme's aspect ratio (3:2).
+- **Can't load** (offline, an HTTP error, or no `"ready"` within 15 s): a plain progress bar with a **Retry** button. The checklist below keeps working.
+- **Unknown theme id:** uses Bonsai.
+
+**Battery:** after 10 seconds off this screen, or with the app in the background, the WebView is removed. It reloads when you come back.
+
+The `/embed` page has to be deployed: the phone loads it from the live website, not from your computer.
 
 Rules the code follows:
 
@@ -72,10 +97,10 @@ pnpm doctor        # expo-doctor (needs internet)
 
 ## Expo Go vs a development build
 
-Everything here is in Expo Go: expo-router, react-native-screens, react-native-safe-area-context, expo-secure-store, `@react-native-community/datetimepicker`, expo-haptics, expo-splash-screen and `@expo/vector-icons`. `react-native-url-polyfill` and supabase-js are plain JavaScript.
+Everything here is in Expo Go: react-native-webview, expo-router, react-native-screens, react-native-safe-area-context, expo-secure-store, `@react-native-community/datetimepicker`, expo-haptics, expo-splash-screen and `@expo/vector-icons`. `react-native-url-polyfill` and supabase-js are plain JavaScript.
 
 You need a development build (`npx expo run:ios|android`, or `npx eas-cli@latest build --profile development`) when you:
 
-- add a native library Expo Go doesn't include (for example Skia for the animated scenes, or a native Google Sign-In SDK)
+- add a native library Expo Go doesn't include (for example Skia, if the scenes are ever drawn natively, or a native Google Sign-In SDK)
 - want your own app icon, name, splash screen or URL scheme on the device. Expo Go always shows its own, and the custom `doit://` scheme only works in your own build.
 - add push notifications. Remote push on Android isn't supported in Expo Go.

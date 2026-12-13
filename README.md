@@ -4,7 +4,7 @@ Do-It is a productivity app where each task shows an animated scene that advance
 
 ```
 apps/
-  web/                  Next.js app: /tasks (signed in), /sign-in, /demo, and the web renderer
+  web/                  Next.js app: /tasks (signed in), /sign-in, /demo, /embed (scene only, for the app's WebView), and the web renderer
     lib/scene-renderer/   React + SVG + GSAP + canvas: draws and animates what scene-core computes
     lib/supabase/         @supabase/ssr clients + middleware (session refresh, protected routes)
   mobile/               Expo app (Expo Router, runs in Expo Go): sign-in, tasks, create, task detail   (see apps/mobile/README.md)
@@ -34,6 +34,12 @@ supabase/
 - **Middleware** (`apps/web/middleware.ts`) refreshes the session cookie and sends signed-out visitors from `/tasks/*` to `/sign-in?next=…`. Signed-in visitors to `/sign-in` go to `/tasks`.
 - **Sign out** is in the account menu (a POST to `/auth/sign-out`).
 - **`/auth/callback`** stays in place for email links and Google sign-in later.
+
+## `/embed` (scene for the mobile app)
+
+`/embed` is public and shows only the progress scene, on a transparent page. It starts empty, sends `"ready"` to the app (`window.ReactNativeWebView.postMessage`), and then draws whatever valid `scene` message arrives on `window` (iOS) or `document` (Android). Messages are checked by `parseSceneMessage` in `@do-it/scene-core`, and themes by `validateTheme`. Anything malformed is ignored, and an unknown theme falls back to the default scene.
+
+The page doesn't run the middleware, read cookies or use Supabase. Its CSP (`next.config.mjs`, `/embed` only) allows only this site's own scripts and requests. The mobile app needs it deployed to Vercel to show scenes.
 
 ## Commands (repo root)
 

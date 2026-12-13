@@ -17,3 +17,4 @@ export { resolvePaint, solidPaint } from "./paint";
 export * from "./drivers";
 export { computeLinks, type LinkInfo } from "./links";
 export { paceStatus, timeLeft, formatTimeLeft, type PaceStatus, type PaceTone, type PaceKind, type TimeLeft } from "./status";
+export { parseSceneMessage, encodeSceneMessage, EMBED_READY, EMBED_MAX_STEPS, EMBED_MAX_CHARS, type SceneMessage, type SceneMessageInput } from "./embed";
