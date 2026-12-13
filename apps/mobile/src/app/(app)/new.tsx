@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View, type TextInputInstance } from "react-native";
+import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { router } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { createTask, LIMITS, validateNewTask, type ThemeId } from "@do-it/data";
@@ -37,6 +37,7 @@ export default function NewTask() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const stepInput = useRef<TextInputInstance>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const minDate = useMemo(() => new Date(), []);
 
   const addFrom = (text: string) => {
@@ -68,8 +69,8 @@ export default function NewTask() {
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? 64 : 0}>
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding" keyboardVerticalOffset={96}>
+      <ScrollView ref={scrollRef} onLayout={() => { if (stepInput.current?.isFocused()) scrollRef.current?.scrollToEnd(); }} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <Text style={styles.lead}>Name it, set a deadline, pick a scene and list the steps.</Text>
 
         <Card style={{ gap: space.lg }}>
@@ -141,6 +142,7 @@ export default function NewTask() {
                 placeholder={steps.length ? "Add another step" : "First step"}
                 maxLength={LIMITS.label * 20}
                 multiline
+                onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 300)}
                 returnKeyType="done"
                 submitBehavior="submit"
                 onSubmitEditing={() => addFrom(next)}

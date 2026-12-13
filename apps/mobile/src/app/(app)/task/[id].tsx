@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, View, type TextInputInstance } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, RefreshControl, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Feather } from "@expo/vector-icons";
-import { getTask, LIMITS, type Step, type Task } from "@do-it/data";
+import { deleteTask, getTask, LIMITS, type Step, type Task } from "@do-it/data";
 import { derive, formatTimeLeft, paceStatus, timeLeft } from "@do-it/scene-core";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/lib/toast";
@@ -10,6 +10,7 @@ import { useSteps } from "@/lib/useSteps";
 import { useNow } from "@/lib/useNow";
 import { formatDeadline, pct, signedPct, themeName } from "@/lib/format";
 import { Button, Card, Eyebrow, Field, Pill, ProgressBar } from "@/components/ui";
+import { EditTask } from "@/components/EditTask";
 import { StepRow } from "@/components/StepRow";
 import { SceneView, type SceneStep } from "@/components/SceneView";
 import { WallpaperButton } from "@/components/WallpaperButton";
@@ -51,10 +52,16 @@ export default function TaskScreen() {
       </View>
     );
   }
-  return <TaskView task={load.task} refreshing={refreshing} onRefresh={() => fetchTask(true)} />;
+  return <TaskView task={load.task} refreshing={refreshing} onRefresh={() => fetchTask(true)} onSaved={(t) => setLoad({ state: "ready", task: { ...load.task, ...t } })} />;
 }
 
-function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boolean; onRefresh: () => void }) {
+function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refreshing: boolean; onRefresh: () => void; onSaved: (t: Omit<Task, "steps">) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const addFocused = useRef(false);
+  const stepsBottom = useRef(0);
+  const viewHeight = useRef(0);
   const toast = useToast();
   const now = useNow(1000);
   const { steps, toggle, rename, add, remove } = useSteps(supabase, task.id, task.steps as Step[], toast.error);
@@ -75,6 +82,33 @@ function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boo
   );
   const sceneDeadline = useMemo(() => ({ start: task.deadlineStart, end: task.deadlineEnd }), [task.deadlineStart, task.deadlineEnd]);
 
+  // Once the keyboard is up, or a step is added, keep the "Add a step" box in view.
+  const revealAdd = useCallback(() => {
+    setTimeout(() => { if (addFocused.current) scrollRef.current?.scrollTo({ y: Math.max(0, stepsBottom.current - viewHeight.current), animated: true }); }, 100);
+  }, []);
+  useEffect(() => {
+    const sub = Keyboard.addListener("keyboardDidShow", revealAdd);
+    return () => sub.remove();
+  }, [revealAdd]);
+  useEffect(revealAdd, [steps.length, revealAdd]);
+
+  const remover = async () => {
+    setDeleting(true);
+    try {
+      await deleteTask(supabase, task.id);
+      if (router.canGoBack()) router.back();
+      else router.replace("/");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not delete the task.");
+      setDeleting(false);
+    }
+  };
+  const confirmDelete = () =>
+    Alert.alert("Delete this task?", `"${task.title}" and its steps will be removed. This can't be undone.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: remover },
+    ]);
+
   const submitAdd = () => {
     const label = next.trim();
     if (!label) return;
@@ -84,20 +118,27 @@ function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boo
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior={Platform.OS === "ios" ? "padding" : undefined} keyboardVerticalOffset={Platform.OS === "ios" ? 96 : 0}>
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding" keyboardVerticalOffset={96}>
       <Stack.Screen options={{ title: "" }} />
       <ScrollView
+        ref={scrollRef}
+        onLayout={(e) => { viewHeight.current = e.nativeEvent.layout.height; revealAdd(); }}
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.elevated} />}
       >
         <SceneView themeId={task.themeId} steps={sceneSteps} deadline={sceneDeadline} title={task.title} progress={d.progress} />
 
+        {editing ? (
+          <EditTask task={task} onCancel={() => setEditing(false)} onSaved={(t) => { onSaved(t); setEditing(false); }} />
+        ) : (
         <View style={{ gap: space.sm }}>
           <Pill tone="accent">{themeName(task.themeId)}</Pill>
           <Text style={styles.title} accessibilityRole="header">{task.title}</Text>
           <Text style={styles.due}>Due {formatDeadline(task.deadlineEnd)}</Text>
+          <Button label="Edit task" variant="secondary" onPress={() => setEditing(true)} icon={<Feather name="edit-2" size={16} color={colors.text} />} />
         </View>
+        )}
 
         <Card style={{ gap: space.lg }}>
           <View style={styles.hero}>
@@ -140,6 +181,7 @@ function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boo
           onError={toast.error}
         />
 
+        <View onLayout={(e) => { stepsBottom.current = e.nativeEvent.layout.y + e.nativeEvent.layout.height + space.md; revealAdd(); }}>
         <Card style={{ gap: space.xs }}>
           <View style={styles.stepsHead}>
             <Text style={styles.cardTitle}>Steps</Text>
@@ -160,12 +202,17 @@ function TaskView({ task, refreshing, onRefresh }: { task: Task; refreshing: boo
                 returnKeyType="done"
                 submitBehavior="submit"
                 onSubmitEditing={submitAdd}
+                onFocus={() => { addFocused.current = true; revealAdd(); }}
+                onBlur={() => { addFocused.current = false; }}
               />
             </View>
             <Button label="Add" variant="secondary" onPress={submitAdd} disabled={!next.trim()} icon={<Feather name="plus" size={16} color={colors.text} />} style={{ minHeight: 50 }} />
           </View>
           <Text style={styles.hint}>Tap a step to tick it. Long-press or use ⋯ to rename or delete.</Text>
         </Card>
+        </View>
+
+        <Button label="Delete task" variant="danger" onPress={confirmDelete} loading={deleting} icon={<Feather name="trash-2" size={16} color={colors.bad} />} />
       </ScrollView>
     </KeyboardAvoidingView>
   );
