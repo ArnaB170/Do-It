@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getTasks, type TaskSummary } from "@do-it/data";
+import { getTasks, THEME_IDS, type TaskSummary } from "@do-it/data";
 import { getUser } from "@/lib/supabase/server";
 import { THEME_META } from "@/lib/themes-meta";
 import { ThemeSwatch } from "@/components/ThemeSwatch";
@@ -35,7 +35,7 @@ export default async function TasksPage() {
       {!supabase ? <NotConfigured /> : loadError ? <div className={ui.notice} role="alert">{loadError}</div> : tasks.length === 0 ? (
         <div className={s.empty}>
           <div className={s.emptyArt} aria-hidden="true">
-            {(["bonsai", "night-skyline", "potion-jar", "constellation"] as const).map((id) => <ThemeSwatch key={id} id={id} size={34} />)}
+            {THEME_IDS.map((id) => <ThemeSwatch key={id} id={id} size={34} />)}
           </div>
           <h2 className={s.emptyTitle}>No tasks yet</h2>
           <p className={ui.muted}>Create one, pick a scene, and every step you finish moves it forward.</p>

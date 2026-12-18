@@ -2,6 +2,7 @@ import bonsai from "./bonsai.json";
 import nightSkyline from "./night-skyline.json";
 import potionJar from "./potion-jar.json";
 import constellation from "./constellation.json";
+import narutoPain from "./naruto-pain.json";
 
 /** Raw theme JSON (validate with validateTheme from @do-it/scene-core before rendering). */
 export const themes = {
@@ -9,6 +10,7 @@ export const themes = {
   "night-skyline": nightSkyline as unknown,
   "potion-jar": potionJar as unknown,
   constellation: constellation as unknown,
+  "naruto-pain": narutoPain as unknown,
 } as const;
 
 export type ThemeId = keyof typeof themes;

@@ -7,6 +7,7 @@ export const THEME_META: Record<ThemeId, { name: string; blurb: string; colors: 
   "night-skyline": { name: "Night Skyline", blurb: "Buildings light up one by one; fireworks when you finish.", colors: ["#17243b", "#ffd38e", "#ff9f80"] },
   "potion-jar": { name: "Potion Jar", blurb: "Glowing liquid rises in a flask; the cork pops at 100%.", colors: ["#6d4bd1", "#38c9c0", "#ffb35c"] },
   constellation: { name: "Constellation", blurb: "Stars ignite and link up; your task's name appears at the end.", colors: ["#0a0f26", "#aab8ff", "#c9a7ff"] },
+  "naruto-pain": { name: "Naruto vs Pain", blurb: "16-bit showdown: finish steps to hit Pain with Rasengan before time runs out.", colors: ["#f57c20", "#b81f2d", "#55d8ff"] },
 };
 
 export const THEME_OPTIONS = THEME_IDS.map((id) => ({ id, ...THEME_META[id] }));

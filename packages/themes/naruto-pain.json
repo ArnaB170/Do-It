@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Naruto vs Pain",
+    "description": "16-bit pixel showdown: completing steps powers Naruto's Rasengan strikes on Pain's HP bar, while running out of deadline drains Naruto's HP.",
+    "palette": [
+      "#12101d",
+      "#231d36",
+      "#3e2f56",
+      "#f57c20",
+      "#ffd23f",
+      "#ff9c38",
+      "#b81f2d",
+      "#e02838",
+      "#55d8ff",
+      "#c9a6ff",
+      "#8c56d8",
+      "#f7c9a6",
+      "#1a1924",
+      "#d96926",
+      "#4f5978",
+      "#f4f1ea"
+    ],
+    "background": "#12101d",
+    "viewBox": [
+      480,
+      320
+    ],
+    "seed": 19,
+    "renderer": "pixel-battle"
+  },
+  "defs": {
+    "gradients": [],
+    "filters": []
+  },
+  "layers": [
+    {
+      "kind": "shape",
+      "id": "bg",
+      "nodes": [
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 0,
+          "w": 480,
+          "h": 320,
+          "fill": "$0"
+        }
+      ]
+    }
+  ],
+  "onStepComplete": [],
+  "onStepUndo": [],
+  "milestones": [],
+  "finale": {
+    "duration": 2.5,
+    "effects": []
+  }
+}

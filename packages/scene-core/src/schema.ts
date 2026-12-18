@@ -715,6 +715,7 @@ export const Meta = z
     background: Paint.default("#0b0c0e"),
     viewBox: z.tuple([z.number().min(50).max(2000), z.number().min(50).max(2000)]).default([480, 320]),
     seed: z.number().int().default(1),
+    renderer: z.enum(["svg", "pixel-battle"]).optional(),
   })
   .strict();
 export type Meta = z.infer<typeof Meta>;

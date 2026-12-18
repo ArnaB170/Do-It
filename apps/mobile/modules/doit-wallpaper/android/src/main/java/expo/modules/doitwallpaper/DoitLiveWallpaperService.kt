@@ -99,6 +99,7 @@ class DoitLiveWallpaperService : WallpaperService() {
     private var displayedProgress = -1f
 
     // Reusable Paints & Typefaces (used on mainHandler render thread only, zero per-frame allocations)
+    private val pixelBattleRenderer = PixelBattleRenderer()
     private val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     private val regularTypeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
 
@@ -510,7 +511,7 @@ class DoitLiveWallpaperService : WallpaperService() {
         drawParticles(canvas, w, h, u, elapsedSec, palette)
       }
 
-      // 2. Live Theme Card (artwork + live per-theme overlays clipped inside the rounded frame)
+      // 2. Live Theme Card (native 60fps Pixel Battle for naruto-pain, or artwork + live overlay)
       val sceneRadius = 4.5f * u
       sceneBounds.set(sceneX, sceneY, sceneX + sceneW, sceneY + sceneH)
       canvas.save()
@@ -519,13 +520,17 @@ class DoitLiveWallpaperService : WallpaperService() {
       canvas.clipPath(clipPath)
       fillPaint.color = bgColor
       canvas.drawRect(sceneBounds, fillPaint)
-      if (sceneBmp != null && sceneBmp.width > 0 && sceneBmp.height > 0) {
-        canvas.drawBitmap(sceneBmp, null, sceneBounds, bitmapPaint)
+      if (state.themeId == "naruto-pain") {
+        pixelBattleRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
       } else {
-        drawFallbackSceneArt(canvas, sceneBounds, u, state.themeId, palette)
-      }
-      if (!state.calmMode) {
-        drawLiveThemeOverlay(canvas, sceneBounds, state.themeId, elapsedSec, displayedProgress, d.finale, palette)
+        if (sceneBmp != null && sceneBmp.width > 0 && sceneBmp.height > 0) {
+          canvas.drawBitmap(sceneBmp, null, sceneBounds, bitmapPaint)
+        } else {
+          drawFallbackSceneArt(canvas, sceneBounds, u, state.themeId, palette)
+        }
+        if (!state.calmMode) {
+          drawLiveThemeOverlay(canvas, sceneBounds, state.themeId, elapsedSec, displayedProgress, d.finale, palette)
+        }
       }
       canvas.restore()
 
@@ -1073,6 +1078,7 @@ class DoitLiveWallpaperService : WallpaperService() {
         "night-skyline" -> "Night Skyline"
         "potion-jar" -> "Potion Jar"
         "constellation" -> "Constellation"
+        "naruto-pain" -> "Naruto vs Pain"
         else -> "Do-It"
       }
       textPaint.textAlign = Paint.Align.CENTER
@@ -1195,6 +1201,11 @@ class DoitLiveWallpaperService : WallpaperService() {
         Color.rgb(0xee, 0xf1, 0xff),
         Color.rgb(0xaa, 0xb8, 0xff),
         Color.rgb(0xf3, 0xb8, 0xd4)
+      )
+      "naruto-pain" -> intArrayOf(
+        Color.rgb(0xf5, 0x7c, 0x20),
+        Color.rgb(0x55, 0xd8, 0xff),
+        Color.rgb(0xcc, 0x1f, 0x30)
       )
       else -> intArrayOf(
         Color.rgb(0xd9, 0xb2, 0x6f),

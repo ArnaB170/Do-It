@@ -97,14 +97,15 @@ export function WallpaperMaker() {
         if (!s) throw new Error("No task data yet.");
         const box = await waitFor(() => {
           const el = boxRef.current;
-          return el && el.dataset.shown === String(shownAt.current) && el.querySelector("svg") ? el : null;
+          return el && el.dataset.shown === String(shownAt.current) && (el.querySelector("svg") || el.querySelector("canvas[data-pixel-scene]")) ? el : null;
         }, WAIT_MS);
         if (!box) throw new Error("The scene did not render.");
         const wait = shownAt.current + SETTLE_MS - Date.now();
         if (wait > 0) await sleep(wait);
+        const pixelCanvas = box.querySelector<HTMLCanvasElement>("canvas[data-pixel-scene]");
         const svg = box.querySelector("svg");
-        if (!svg) throw new Error("The scene did not render.");
-        const particles = box.querySelector("canvas");
+        if (!pixelCanvas && !svg) throw new Error("The scene did not render.");
+        const particles = pixelCanvas ? null : box.querySelector("canvas");
         const t = validateTheme(themeFor(s.themeId)).config;
         const aspect = t.meta.viewBox[0] / t.meta.viewBox[1];
         const background = solidPaint(t.meta.background, t.meta.palette);
@@ -114,14 +115,14 @@ export function WallpaperMaker() {
         if (mode === "scene") {
           outW = s.width;
           outH = Math.max(1, Math.min(WALLPAPER_MAX_SIDE, Math.round(s.width / aspect)));
-          const image = await rasterizeSvg(svg, outW, outH);
-          composeSceneOnly(canvas, { sceneImage: image, particles, background, width: outW, height: outH });
+          const image = pixelCanvas ?? await rasterizeSvg(svg!, outW, outH);
+          composeSceneOnly(canvas, { sceneImage: image, particles, background, width: outW, height: outH, pixel: !!pixelCanvas });
         } else {
           const L = wallpaperLayout(s.width, s.height, s.safeTop, aspect);
           const family = getComputedStyle(document.documentElement).getPropertyValue("--font-geist-sans").trim() || "system-ui, sans-serif";
           const fontFamily = `${family}, system-ui, sans-serif`;
           await loadFonts(family);
-          const image = await rasterizeSvg(svg, L.scene.w, L.scene.h);
+          const image = pixelCanvas ?? await rasterizeSvg(svg!, L.scene.w, L.scene.h);
           composeWallpaper(canvas, {
             scene: s,
             sceneImage: image,
@@ -130,6 +131,7 @@ export function WallpaperMaker() {
             background,
             fontFamily,
             now: s.now ?? new Date(),
+            pixel: !!pixelCanvas,
           });
         }
         const dataUrl = canvas.toDataURL("image/png");

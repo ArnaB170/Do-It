@@ -11,6 +11,7 @@ const THEMES = [
   { id: "skyline", name: "Night Skyline", config: themes["night-skyline"] },
   { id: "potion", name: "Potion Jar", config: themes["potion-jar"] },
   { id: "constellation", name: "Constellation", config: themes.constellation },
+  { id: "naruto-pain", name: "Naruto vs Pain", config: themes["naruto-pain"] },
 ] as const;
 type ThemeId = (typeof THEMES)[number]["id"];
 

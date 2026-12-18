@@ -68,6 +68,10 @@ describe("live wallpaper state", () => {
     const fallback = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "unknown" }, now));
     expect(fallback.themeId).toBe("bonsai");
     expect(fallback.background).toBe("#e9e2d2");
+
+    const naruto = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "naruto-pain" }, now));
+    expect(naruto.themeId).toBe("naruto-pain");
+    expect(naruto.background).toBe("#12101d");
   });
 
   it("tracks visual scene signature across step completion, weights, and theme", () => {

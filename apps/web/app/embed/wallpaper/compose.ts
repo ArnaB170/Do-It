@@ -23,7 +23,7 @@ const C = {
 
 export interface ComposeInput {
   scene: WallpaperScene;
-  /** Rasterised scene SVG at layout.scene size (or larger). */
+  /** Rasterised scene SVG or pixel canvas at layout.scene size (or larger). */
   sceneImage: CanvasImageSource;
   /** The live particle canvas, drawn over the scene when present. */
   particles: HTMLCanvasElement | null;
@@ -31,6 +31,7 @@ export interface ComposeInput {
   background: string;
   fontFamily: string;
   now: Date;
+  pixel?: boolean;
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
@@ -80,21 +81,23 @@ function cover(ctx: CanvasRenderingContext2D, img: CanvasImageSource, aspect: nu
 
 export function composeSceneOnly(
   canvas: HTMLCanvasElement,
-  input: { sceneImage: CanvasImageSource; particles: HTMLCanvasElement | null; background: string; width: number; height: number },
+  input: { sceneImage: CanvasImageSource; particles: HTMLCanvasElement | null; background: string; width: number; height: number; pixel?: boolean },
 ): void {
-  const { sceneImage, particles, background, width, height } = input;
+  const { sceneImage, particles, background, width, height, pixel } = input;
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas is not available.");
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = !pixel;
   ctx.drawImage(sceneImage, 0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
   if (particles && particles.width > 0 && particles.height > 0) ctx.drawImage(particles, 0, 0, width, height);
 }
 
 export function composeWallpaper(canvas: HTMLCanvasElement, input: ComposeInput): void {
-  const { scene, sceneImage, particles, sceneAspect, background, fontFamily, now } = input;
+  const { scene, sceneImage, particles, sceneAspect, background, fontFamily, now, pixel } = input;
   const W = scene.width, H = scene.height;
   canvas.width = W;
   canvas.height = H;
@@ -125,7 +128,9 @@ export function composeWallpaper(canvas: HTMLCanvasElement, input: ComposeInput)
   ctx.clip();
   ctx.fillStyle = background;
   ctx.fillRect(s.x, s.y, s.w, s.h);
+  ctx.imageSmoothingEnabled = !pixel;
   ctx.drawImage(sceneImage, s.x, s.y, s.w, s.h);
+  ctx.imageSmoothingEnabled = true;
   if (particles && particles.width > 0 && particles.height > 0) ctx.drawImage(particles, s.x, s.y, s.w, s.h);
   ctx.restore();
   ctx.save();

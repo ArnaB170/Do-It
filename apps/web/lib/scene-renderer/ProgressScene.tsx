@@ -23,6 +23,7 @@ import {
   type ValidationResult,
 } from "@do-it/scene-core";
 import { renderDefs, renderNodes, enterAttr, staticTransform, newBudget, HIDDEN, fmtN, type RenderCtx } from "./render";
+import { PixelBattleScene } from "./PixelBattleScene";
 import { SceneRuntime } from "./runtime";
 import styles from "./ProgressScene.module.css";
 
@@ -49,6 +50,26 @@ export interface ProgressSceneProps {
 }
 
 export function ProgressScene(props: ProgressSceneProps) {
+  const validation = useMemo(() => validateTheme(props.config), [props.config]);
+  const derived = useMemo(() => derive(props.steps, props.deadline, props.now), [props.steps, props.deadline, props.now]);
+  const reduced = useReducedMotion() || !!props.frozen || !!props.reducedMotion;
+  useEffect(() => { props.onValidation?.(validation); }, [validation, props.onValidation]);
+
+  if (validation.config.meta.renderer === "pixel-battle") {
+    return (
+      <SceneBoundary resetKey={props.config} fallback={<SceneInner {...props} config={fallbackTheme()} />}>
+        <PixelBattleScene
+          theme={validation.config}
+          derived={derived}
+          className={props.className}
+          label={props.label}
+          frozen={props.frozen}
+          reducedMotion={reduced}
+        />
+      </SceneBoundary>
+    );
+  }
+
   return (
     <SceneBoundary resetKey={props.config} fallback={<SceneInner {...props} config={fallbackTheme()} />}>
       <SceneInner {...props} />

@@ -1,7 +1,7 @@
 /** Domain types, input validation and pure helpers (no I/O). */
 import type { Tables } from "./database.types";
 
-export const THEME_IDS = ["bonsai", "night-skyline", "potion-jar", "constellation"] as const;
+export const THEME_IDS = ["bonsai", "night-skyline", "potion-jar", "constellation", "naruto-pain"] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 export const isThemeId = (v: unknown): v is ThemeId => typeof v === "string" && (THEME_IDS as readonly string[]).includes(v);
 
