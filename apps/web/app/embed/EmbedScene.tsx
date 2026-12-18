@@ -21,6 +21,7 @@ interface SceneState {
   steps: Step[];
   deadline: Deadline;
   title?: string;
+  reducedMotion?: boolean;
 }
 
 /**
@@ -40,12 +41,13 @@ export function EmbedScene() {
         // Keep object identity when nothing changed, so the renderer doesn't redo work.
         const sameDeadline = prev && prev.deadline.start.getTime() === msg.deadline.start.getTime() && prev.deadline.end.getTime() === msg.deadline.end.getTime();
         const sameSteps = prev && JSON.stringify(prev.steps) === JSON.stringify(msg.steps);
-        if (prev && sameDeadline && sameSteps && prev.themeId === msg.themeId && prev.title === msg.title) return prev;
+        if (prev && sameDeadline && sameSteps && prev.themeId === msg.themeId && prev.title === msg.title && prev.reducedMotion === msg.reducedMotion) return prev;
         return {
           themeId: msg.themeId,
           steps: sameSteps ? prev!.steps : msg.steps,
           deadline: sameDeadline ? prev!.deadline : msg.deadline,
           title: msg.title,
+          reducedMotion: msg.reducedMotion,
         };
       });
       if (msg.now) { hostClock.current = true; setNow(msg.now); }
@@ -74,7 +76,7 @@ export function EmbedScene() {
     <main className={s.stage}>
       {scene && (
         <div className={s.fit} style={{ width: `min(100vw, calc(100vh * ${vw} / ${vh}))` }}>
-          <ProgressScene config={config} steps={scene.steps} deadline={scene.deadline} now={now} title={scene.title} className={s.scene} />
+          <ProgressScene config={config} steps={scene.steps} deadline={scene.deadline} now={now} title={scene.title} reducedMotion={scene.reducedMotion} className={s.scene} />
         </div>
       )}
     </main>

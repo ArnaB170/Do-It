@@ -18,6 +18,7 @@ interface NativeDoitWallpaper {
   getPinnedTaskId(): string | null;
   setWallpaperAsync(fileUri: string, target: WallpaperTarget): Promise<boolean>;
   saveLiveStateAsync(stateJson: string): Promise<boolean>;
+  updateLivePrefsAsync(calmMode: boolean, gentleOverdue: boolean, hideTimer: boolean, lockScreenOnly: boolean): Promise<boolean>;
   saveLiveSceneImageAsync(fileUri: string, taskId: string): Promise<boolean>;
   clearLiveWallpaperAsync(): Promise<boolean>;
   openLiveWallpaperPickerAsync(): Promise<boolean>;
@@ -53,6 +54,16 @@ export async function setWallpaperAsync(fileUri: string, target: WallpaperTarget
 export async function saveLiveStateAsync(stateJson: string): Promise<void> {
   if (!native) return;
   await native.saveLiveStateAsync(stateJson);
+}
+
+export async function updateLivePrefsAsync(
+  calmMode: boolean,
+  gentleOverdue: boolean,
+  hideTimer: boolean,
+  lockScreenOnly: boolean,
+): Promise<void> {
+  if (!native) return;
+  await native.updateLivePrefsAsync(calmMode, gentleOverdue, hideTimer, lockScreenOnly);
 }
 
 export async function saveLiveSceneImageAsync(fileUri: string, taskId: string): Promise<boolean> {

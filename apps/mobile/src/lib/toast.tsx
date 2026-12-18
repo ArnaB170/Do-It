@@ -3,33 +3,39 @@ import { AccessibilityInfo, Animated, Pressable, StyleSheet, Text, View } from "
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors, font, radius, space } from "./theme";
 
+export interface ToastAction {
+  label: string;
+  onPress: () => void;
+}
+
 interface ToastApi {
   error: (message: string) => void;
-  info: (message: string) => void;
+  info: (message: string, action?: ToastAction) => void;
 }
 const Ctx = createContext<ToastApi | null>(null);
 
-/** One toast at a time, bottom of the screen, auto-hides after 4.5 s, announced to screen readers. */
+/** One toast at a time, bottom of the screen, auto-hides after 4.5s (5.5s with action), announced to screen readers. */
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toast, setToast] = useState<{ message: string; kind: "error" | "info" } | null>(null);
+  const [toast, setToast] = useState<{ message: string; kind: "error" | "info"; action?: ToastAction } | null>(null);
   const anim = useRef(new Animated.Value(0)).current;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const insets = useSafeAreaInsets();
 
   const hide = useCallback(() => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     Animated.timing(anim, { toValue: 0, duration: 160, useNativeDriver: true }).start(() => setToast(null));
   }, [anim]);
 
-  const show = useCallback((message: string, kind: "error" | "info") => {
-    setToast({ message, kind });
+  const show = useCallback((message: string, kind: "error" | "info", action?: ToastAction) => {
+    setToast({ message, kind, action });
     AccessibilityInfo.announceForAccessibility(message);
     Animated.timing(anim, { toValue: 1, duration: 200, useNativeDriver: true }).start();
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(hide, 4500);
+    timer.current = setTimeout(hide, action ? 5500 : 4500);
   }, [anim, hide]);
 
   const error = useCallback((m: string) => show(m, "error"), [show]);
-  const info = useCallback((m: string) => show(m, "info"), [show]);
+  const info = useCallback((m: string, action?: ToastAction) => show(m, "info", action), [show]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const api = useMemo(() => ({ error, info }), [error, info]);
@@ -45,6 +51,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <View style={[styles.toast, toast.kind === "info" && styles.toastInfo]} accessibilityRole="alert">
             <View style={[styles.dot, toast.kind === "info" && { backgroundColor: colors.accent }]} />
             <Text style={styles.text}>{toast.message}</Text>
+            {toast.action && (
+              <Pressable
+                onPress={() => {
+                  const fn = toast.action?.onPress;
+                  hide();
+                  fn?.();
+                }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={toast.action.label}
+                style={({ pressed }) => [styles.actionBtn, pressed && { opacity: 0.75 }]}
+              >
+                <Text style={styles.actionText}>{toast.action.label}</Text>
+              </Pressable>
+            )}
             <Pressable onPress={hide} hitSlop={12} accessibilityRole="button" accessibilityLabel="Dismiss">
               <Text style={styles.close}>✕</Text>
             </Pressable>
@@ -75,5 +96,7 @@ const styles = StyleSheet.create({
   },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.bad },
   text: { flex: 1, color: colors.text, fontSize: font.size.md },
+  actionBtn: { paddingHorizontal: space.sm + 2, paddingVertical: space.xs + 1, borderRadius: radius.sm, backgroundColor: colors.accentSoft },
+  actionText: { color: colors.accent, fontSize: font.size.sm, fontWeight: "700" },
   close: { color: colors.text2, fontSize: font.size.md },
 });

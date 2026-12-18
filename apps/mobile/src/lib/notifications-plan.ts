@@ -1,6 +1,7 @@
 /** Pure reminder planning and reconciliation logic (framework-free, unit-tested in Node). */
 
 export type ReminderOffsetKey = "24h" | "3h" | "1h" | "0m";
+export type NotificationTone = "direct" | "gentle";
 
 export const REMINDER_OFFSETS: readonly { key: ReminderOffsetKey; label: string; msBefore: number }[] = [
   { key: "24h", label: "1 day before", msBefore: 86_400_000 },
@@ -9,16 +10,22 @@ export const REMINDER_OFFSETS: readonly { key: ReminderOffsetKey; label: string;
   { key: "0m", label: "At deadline", msBefore: 0 },
 ];
 
+export const REMINDER_CATEGORY_ID = "deadline_reminder";
+export const ACTION_SNOOZE_15M = "snooze_15m";
+export const ACTION_MOVE_TOMORROW = "move_tomorrow";
+
 export interface NotificationPrefs {
   enabled: boolean;
   promptDismissed: boolean;
   offsets: ReminderOffsetKey[];
+  tone: NotificationTone;
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   enabled: false,
   promptDismissed: false,
   offsets: ["24h", "3h", "1h", "0m"],
+  tone: "direct",
 };
 
 export const MAX_SCHEDULED_REMINDERS = 60;
@@ -36,10 +43,12 @@ export function parseNotificationPrefs(raw: string | null): NotificationPrefs {
     const offsets = Array.isArray(json.offsets)
       ? REMINDER_OFFSETS.map((o) => o.key).filter((k) => json.offsets!.includes(k) && VALID_OFFSET_KEYS.has(k))
       : [...DEFAULT_NOTIFICATION_PREFS.offsets];
+    const tone: NotificationTone = json.tone === "gentle" ? "gentle" : "direct";
     return {
       enabled: json.enabled === true,
       promptDismissed: json.promptDismissed === true,
       offsets,
+      tone,
     };
   } catch {
     return { ...DEFAULT_NOTIFICATION_PREFS, offsets: [...DEFAULT_NOTIFICATION_PREFS.offsets] };
@@ -52,6 +61,7 @@ export function serializeNotificationPrefs(prefs: NotificationPrefs): string {
     enabled: !!prefs.enabled,
     promptDismissed: !!prefs.promptDismissed,
     offsets: orderedOffsets,
+    tone: prefs.tone === "gentle" ? "gentle" : "direct",
   });
 }
 
@@ -79,6 +89,7 @@ export interface ReminderTask {
 export interface PlannedReminder {
   id: string;
   taskId: string;
+  taskTitle: string;
   offset: ReminderOffsetKey;
   fireAtMs: number;
   title: string;
@@ -94,9 +105,33 @@ function progressSummary(task: ReminderTask): string {
     : `${left} ${left === 1 ? "step" : "steps"} left · ${pct}% done`;
 }
 
-function copyFor(task: ReminderTask, offset: ReminderOffsetKey): { title: string; body: string } {
+function copyFor(task: ReminderTask, offset: ReminderOffsetKey, tone: NotificationTone): { title: string; body: string } {
   const name = task.title.trim() || "Untitled task";
   const summary = progressSummary(task);
+  if (tone === "gentle") {
+    switch (offset) {
+      case "24h":
+        return {
+          title: `Whenever you have 5 minutes: ${name}`,
+          body: `Tomorrow's date is coming up (${summary}). Starting one tiny step is an option.`,
+        };
+      case "3h":
+        return {
+          title: `Gentle check-in on ${name}`,
+          body: `No rush — ${summary}. Open for a 5-minute sprint whenever you're ready.`,
+        };
+      case "1h":
+        return {
+          title: `Even 5 minutes on ${name} counts`,
+          body: `${summary}. You can also move the date anytime.`,
+        };
+      case "0m":
+        return {
+          title: `${name} reached its target time`,
+          body: `Finish up if you're ready, or move the date whenever you like.`,
+        };
+    }
+  }
   switch (offset) {
     case "24h":
       return { title: `${name} is due tomorrow`, body: summary };
@@ -109,20 +144,35 @@ function copyFor(task: ReminderTask, offset: ReminderOffsetKey): { title: string
   }
 }
 
+export function snoozeCopy(taskTitle: string, tone: NotificationTone): { title: string; body: string } {
+  const name = taskTitle.trim() || "Untitled task";
+  return tone === "gentle"
+    ? {
+        title: `Back whenever you're ready: ${name}`,
+        body: "Your 15-minute snooze is up — no pressure to do everything at once.",
+      }
+    : {
+        title: `Reminder: ${name}`,
+        body: "Snoozed for 15 minutes.",
+      };
+}
+
 export function planTaskReminders(task: ReminderTask, prefs: NotificationPrefs, now: Date): PlannedReminder[] {
   if (!prefs.enabled || task.completed || prefs.offsets.length === 0) return [];
   const endMs = new Date(task.deadlineEnd).getTime();
   if (!Number.isFinite(endMs)) return [];
   const minFireMs = now.getTime() + MIN_LEAD_MS;
+  const taskTitle = task.title.trim() || "Untitled task";
   const out: PlannedReminder[] = [];
   for (const def of REMINDER_OFFSETS) {
     if (!prefs.offsets.includes(def.key)) continue;
     const fireAtMs = endMs - def.msBefore;
     if (fireAtMs <= minFireMs) continue;
-    const { title, body } = copyFor(task, def.key);
+    const { title, body } = copyFor(task, def.key, prefs.tone);
     out.push({
       id: reminderId(task.id, def.key),
       taskId: task.id,
+      taskTitle,
       offset: def.key,
       fireAtMs,
       title,

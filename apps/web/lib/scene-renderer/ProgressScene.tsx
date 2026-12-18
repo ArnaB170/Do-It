@@ -44,6 +44,8 @@ export interface ProgressSceneProps {
    * running so the particle canvas has content. Off by default.
    */
   frozen?: boolean;
+  /** Optional host override (e.g. mobile Calm Mode) that turns on reduced-motion rendering. */
+  reducedMotion?: boolean;
 }
 
 export function ProgressScene(props: ProgressSceneProps) {
@@ -112,13 +114,13 @@ function useGhosts(layers: Map<string, SlotLayer>) {
 
 interface Tip { key: string; x: number; y: number; labels: string[]; done: boolean[] }
 
-function SceneInner({ config, steps, deadline, now, className, label, title, onValidation, frozen = false }: ProgressSceneProps) {
+function SceneInner({ config, steps, deadline, now, className, label, title, onValidation, frozen = false, reducedMotion = false }: ProgressSceneProps) {
   const validation = useMemo(() => validateTheme(config), [config]);
   const theme = validation.config;
   useEffect(() => { onValidation?.(validation); }, [validation, onValidation]);
 
   const derived = useMemo(() => derive(steps, deadline, now), [steps, deadline, now]);
-  const reduced = useReducedMotion() || frozen;
+  const reduced = useReducedMotion() || frozen || reducedMotion;
   const prefix = "ps" + useId().replace(/[^a-zA-Z0-9]/g, "");
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);

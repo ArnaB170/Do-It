@@ -1,6 +1,7 @@
 /** Pure live-wallpaper state serialization and scene-export helpers (unit-tested in Node). */
 import { isThemeId } from "@do-it/data";
 import { themes } from "@do-it/themes";
+import { DEFAULT_FOCUS_PREFS, type FocusPrefs } from "./preferences-plan";
 import { wallpaperMessage, type WallpaperTask } from "./wallpaper-request";
 
 export const LIVE_SCENE_SIZE = { width: 960, height: 640, safeTop: 0 } as const;
@@ -17,7 +18,7 @@ export function themeBackground(themeId: string): string {
 }
 
 /** Serializes only task display data for the Android Live Wallpaper service (never user id/token/email). */
-export function encodeLiveWallpaperState(task: LiveWallpaperTaskInput, now: Date): string {
+export function encodeLiveWallpaperState(task: LiveWallpaperTaskInput, now: Date, displayPrefs: FocusPrefs = DEFAULT_FOCUS_PREFS): string {
   const themeId = isThemeId(task.themeId) ? task.themeId : "bonsai";
   const startMs = new Date(task.deadlineStart).getTime();
   const endMs = new Date(task.deadlineEnd).getTime();
@@ -35,6 +36,10 @@ export function encodeLiveWallpaperState(task: LiveWallpaperTaskInput, now: Date
       weight: typeof s.weight === "number" && Number.isFinite(s.weight) && s.weight > 0 ? s.weight : 1,
     })),
     updatedAtMs: now.getTime(),
+    calmMode: !!displayPrefs.calmMode,
+    gentleOverdue: !!displayPrefs.gentleOverdue,
+    hideTimer: !!displayPrefs.hideTimer,
+    lockScreenOnly: displayPrefs.liveWallpaperScope === "lock",
   });
 }
 

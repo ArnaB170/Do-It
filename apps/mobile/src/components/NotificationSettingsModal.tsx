@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Linking, Modal, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { Feather } from "@expo/vector-icons";
-import { REMINDER_OFFSETS, type ReminderOffsetKey, type ReminderTask } from "@/lib/notifications-plan";
+import { REMINDER_OFFSETS, type NotificationTone, type ReminderOffsetKey, type ReminderTask } from "@/lib/notifications-plan";
 import {
   disableNotifications,
   requestConsentAndEnable,
   sendTestNotificationAsync,
+  setNotificationTone,
   setReminderOffsets,
   useNotificationPrefs,
 } from "@/lib/notifications";
@@ -64,6 +65,18 @@ export function NotificationSettingsModal({ visible, onClose, tasks, onError, on
       await setReminderOffsets(next, tasks);
     } catch (e) {
       onError(e instanceof Error ? e.message : "Could not save reminder times.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeTone = async (tone: NotificationTone) => {
+    if (busy || !prefs.enabled || prefs.tone === tone) return;
+    setBusy(true);
+    try {
+      await setNotificationTone(tone, tasks);
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Could not update reminder tone.");
     } finally {
       setBusy(false);
     }
@@ -153,6 +166,34 @@ export function NotificationSettingsModal({ visible, onClose, tasks, onError, on
                 icon={<Feather name="bell" size={16} color={colors.text} />}
                 style={{ marginTop: space.xs }}
               />
+
+              <Text style={[styles.sectionLabel, { marginTop: space.sm }]}>Tone</Text>
+              <View style={styles.chips}>
+                {([
+                  ["direct", "Direct"],
+                  ["gentle", "Gentle (low-demand)"],
+                ] as const).map(([key, label]) => {
+                  const active = prefs.tone === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => changeTone(key)}
+                      disabled={busy}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
+                      style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && { opacity: 0.85 }]}
+                    >
+                      <Feather name={active ? "check" : "circle"} size={14} color={active ? colors.accent : colors.text3} />
+                      <Text style={[styles.chipText, active && { color: colors.text }]}>{label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={styles.toneHint}>
+                {prefs.tone === "gentle"
+                  ? "“Whenever you have 5 minutes: starting one tiny step is an option.”"
+                  : "“Task is due in 1 hour · 2 steps left.”"}
+              </Text>
             </View>
           )}
 
@@ -196,4 +237,5 @@ const styles = StyleSheet.create({
     backgroundColor: colors.badSoft,
   },
   noticeText: { color: colors.text, fontSize: font.size.sm },
+  toneHint: { color: colors.text3, fontSize: font.size.xs, fontStyle: "italic" },
 });

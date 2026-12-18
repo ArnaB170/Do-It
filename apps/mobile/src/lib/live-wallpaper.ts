@@ -9,6 +9,7 @@ import {
   saveLiveStateAsync,
 } from "../../modules/doit-wallpaper";
 import { encodeLiveWallpaperState, type LiveWallpaperTaskInput } from "./live-wallpaper-state";
+import { getFocusPrefs } from "./preferences";
 import { removeFile, writePng } from "./save-wallpaper";
 
 let pinnedTaskId: string | null = getPinnedTaskId();
@@ -41,13 +42,13 @@ export { isLiveWallpaperSupported, isLiveWallpaperActive };
 
 export async function pinLiveWallpaperTask(task: LiveWallpaperTaskInput): Promise<void> {
   if (!isLiveWallpaperSupported()) return;
-  await saveLiveStateAsync(encodeLiveWallpaperState(task, new Date()));
+  await saveLiveStateAsync(encodeLiveWallpaperState(task, new Date(), getFocusPrefs()));
   setPinned(task.id);
 }
 
 export async function syncPinnedLiveWallpaperState(task: LiveWallpaperTaskInput): Promise<void> {
   if (!isLiveWallpaperSupported() || pinnedTaskId !== task.id) return;
-  await saveLiveStateAsync(encodeLiveWallpaperState(task, new Date()));
+  await saveLiveStateAsync(encodeLiveWallpaperState(task, new Date(), getFocusPrefs()));
 }
 
 export async function savePinnedLiveScenePng(taskId: string, base64Png: string): Promise<boolean> {

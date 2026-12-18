@@ -27,6 +27,7 @@ export interface SceneMessageInput {
   deadline: { start: string | number; end: string | number };
   now?: string | number;
   title?: string;
+  reducedMotion?: boolean;
 }
 
 export interface SceneMessage {
@@ -36,6 +37,7 @@ export interface SceneMessage {
   /** Undefined when the host did not send a clock; the page then uses its own. */
   now?: Date;
   title?: string;
+  reducedMotion?: boolean;
 }
 
 const time = z.union([z.string().max(64), z.number().finite()]);
@@ -51,6 +53,7 @@ const MessageSchema = z.object({
   deadline: z.object({ start: time, end: time }),
   now: time.optional(),
   title: z.string().max(2000).optional(),
+  reducedMotion: z.boolean().optional(),
 });
 
 const toDate = (v: string | number): Date | null => {
@@ -85,7 +88,14 @@ export function sceneFromJson(json: unknown): SceneMessage | null {
   }
   const title = m.title === undefined ? undefined : toPlainText(m.title, LIMITS.textLength) || undefined;
 
-  return { themeId: m.themeId, steps, deadline: { start, end }, now, title };
+  return {
+    themeId: m.themeId,
+    steps,
+    deadline: { start, end },
+    now,
+    title,
+    ...(m.reducedMotion !== undefined ? { reducedMotion: m.reducedMotion } : {}),
+  };
 }
 
 /** Returns null for anything that is not a JSON string of the expected shape. Never throws. */

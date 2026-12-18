@@ -3,7 +3,10 @@ import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import {
+  ACTION_MOVE_TOMORROW,
+  ACTION_SNOOZE_15M,
   DEFAULT_NOTIFICATION_PREFS,
+  REMINDER_CATEGORY_ID,
   isDoItReminderId,
   isDoItTaskReminderId,
   parseNotificationPrefs,
@@ -11,8 +14,10 @@ import {
   planTaskReminders,
   reconcileReminders,
   serializeNotificationPrefs,
+  snoozeCopy,
   type ExistingScheduledReminder,
   type NotificationPrefs,
+  type NotificationTone,
   type PlannedReminder,
   type ReminderOffsetKey,
   type ReminderTask,
@@ -100,6 +105,25 @@ async function ensureChannel(): Promise<void> {
   }
 }
 
+async function ensureCategory(): Promise<void> {
+  try {
+    await Notifications.setNotificationCategoryAsync(REMINDER_CATEGORY_ID, [
+      {
+        identifier: ACTION_SNOOZE_15M,
+        buttonTitle: "Snooze 15m",
+        options: { opensAppToForeground: false },
+      },
+      {
+        identifier: ACTION_MOVE_TOMORROW,
+        buttonTitle: "Move to tomorrow",
+        options: { opensAppToForeground: true },
+      },
+    ]);
+  } catch {
+    /* ignore category setup errors on unsupported environments */
+  }
+}
+
 async function hasOsPermission(): Promise<boolean> {
   try {
     const res = await Notifications.getPermissionsAsync();
@@ -133,7 +157,8 @@ async function schedulePlanned(items: PlannedReminder[]): Promise<void> {
       content: {
         title: item.title,
         body: item.body,
-        data: { taskId: item.taskId },
+        data: { taskId: item.taskId, taskTitle: item.taskTitle },
+        categoryIdentifier: REMINDER_CATEGORY_ID,
         sound: "default",
         color: "#d9b26f",
       },
@@ -156,6 +181,7 @@ export function initNotifications(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       await ensureChannel();
+      await ensureCategory();
       await loadPrefs();
     })();
   }
@@ -199,6 +225,36 @@ export async function setReminderOffsets(offsets: ReminderOffsetKey[], tasks: Re
   await initNotifications();
   await savePrefs({ ...cachedPrefs, offsets });
   await syncAllTaskReminders(tasks);
+}
+
+export async function setNotificationTone(tone: NotificationTone, tasks: ReminderTask[]): Promise<void> {
+  await initNotifications();
+  await savePrefs({ ...cachedPrefs, tone });
+  await syncAllTaskReminders(tasks);
+}
+
+export async function snoozeReminderAsync(taskId: string, taskTitle: string, minutes = 15): Promise<void> {
+  await initNotifications();
+  if (!(await hasOsPermission())) return;
+  await ensureChannel();
+  await ensureCategory();
+  const copy = snoozeCopy(taskTitle, cachedPrefs.tone);
+  await Notifications.scheduleNotificationAsync({
+    identifier: `doit-rem:${taskId}:snooze`,
+    content: {
+      title: copy.title,
+      body: copy.body,
+      data: { taskId, taskTitle },
+      categoryIdentifier: REMINDER_CATEGORY_ID,
+      sound: "default",
+      color: "#d9b26f",
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: new Date(Date.now() + minutes * 60_000),
+      channelId: REMINDER_CHANNEL_ID,
+    },
+  });
 }
 
 export function syncAllTaskReminders(tasks: ReminderTask[]): Promise<void> {

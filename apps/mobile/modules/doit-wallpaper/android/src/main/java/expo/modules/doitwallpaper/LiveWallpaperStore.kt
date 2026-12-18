@@ -28,7 +28,11 @@ data class LiveTaskState(
   val deadlineStartMs: Long,
   val deadlineEndMs: Long,
   val steps: List<LiveStep>,
-  val updatedAtMs: Long
+  val updatedAtMs: Long,
+  val calmMode: Boolean = false,
+  val gentleOverdue: Boolean = true,
+  val hideTimer: Boolean = false,
+  val lockScreenOnly: Boolean = false
 )
 
 data class LiveDerived(
@@ -170,6 +174,31 @@ object LiveWallpaperStore {
     return saved
   }
 
+  fun updateDisplayPrefs(
+    context: Context,
+    calmMode: Boolean,
+    gentleOverdue: Boolean,
+    hideTimer: Boolean,
+    lockScreenOnly: Boolean
+  ) {
+    var updated = false
+    synchronized(ioLock) {
+      val f = File(storeDir(context), STATE_FILE)
+      if (!f.isFile) return
+      try {
+        val obj = JSONObject(f.readText(Charsets.UTF_8))
+        obj.put("calmMode", calmMode)
+        obj.put("gentleOverdue", gentleOverdue)
+        obj.put("hideTimer", hideTimer)
+        obj.put("lockScreenOnly", lockScreenOnly)
+        writeTextAtomic(f, obj.toString())
+        updated = true
+      } catch (_: Throwable) {
+      }
+    }
+    if (updated) notifyChanged()
+  }
+
   fun getSceneImageFile(context: Context, expectedTaskId: String): File? {
     if (expectedTaskId.isBlank()) return null
     synchronized(ioLock) {
@@ -242,6 +271,10 @@ object LiveWallpaperStore {
         val weight = if (rawW.isFinite() && rawW > 0.0) rawW else 1.0
         steps.add(LiveStep(id = sid, label = label, done = done, weight = weight))
       }
+      val calmMode = obj.optBoolean("calmMode", false)
+      val gentleOverdue = obj.optBoolean("gentleOverdue", true)
+      val hideTimer = obj.optBoolean("hideTimer", false)
+      val lockScreenOnly = obj.optBoolean("lockScreenOnly", false)
       LiveTaskState(
         taskId = taskId,
         title = title.ifEmpty { "Untitled task" },
@@ -250,7 +283,11 @@ object LiveWallpaperStore {
         deadlineStartMs = deadlineStartMs,
         deadlineEndMs = deadlineEndMs,
         steps = steps,
-        updatedAtMs = updatedAtMs
+        updatedAtMs = updatedAtMs,
+        calmMode = calmMode,
+        gentleOverdue = gentleOverdue,
+        hideTimer = hideTimer,
+        lockScreenOnly = lockScreenOnly
       )
     } catch (_: Throwable) {
       null

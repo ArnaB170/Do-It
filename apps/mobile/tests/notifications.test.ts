@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_NOTIFICATION_PREFS,
   MAX_SCHEDULED_REMINDERS,
+  REMINDER_CATEGORY_ID,
   parseNotificationPrefs,
   planAllReminders,
   planTaskReminders,
   reconcileReminders,
   reminderId,
   serializeNotificationPrefs,
+  snoozeCopy,
   type NotificationPrefs,
   type ReminderTask,
 } from "../src/lib/notifications-plan";
@@ -18,6 +20,7 @@ const enabledPrefs: NotificationPrefs = {
   enabled: true,
   promptDismissed: true,
   offsets: ["24h", "3h", "1h", "0m"],
+  tone: "direct",
 };
 
 const openTask: ReminderTask = {
@@ -33,8 +36,16 @@ describe("notification preferences", () => {
   it("defaults to opt-out and round-trips serialized prefs", () => {
     expect(parseNotificationPrefs(null)).toEqual(DEFAULT_NOTIFICATION_PREFS);
     expect(parseNotificationPrefs("bad-json")).toEqual(DEFAULT_NOTIFICATION_PREFS);
-    const custom: NotificationPrefs = { enabled: true, promptDismissed: true, offsets: ["1h", "0m"] };
+    const custom: NotificationPrefs = { enabled: true, promptDismissed: true, offsets: ["1h", "0m"], tone: "gentle" };
     expect(parseNotificationPrefs(serializeNotificationPrefs(custom))).toEqual(custom);
+    expect(REMINDER_CATEGORY_ID).not.toMatch(/[:\-]/);
+  });
+
+  it("supports low-demand gentle notification copy and snooze copy", () => {
+    const gentle = planTaskReminders(openTask, { ...enabledPrefs, tone: "gentle" }, now);
+    expect(gentle[0].title).toMatch(/Whenever you have 5 minutes/);
+    expect(gentle[0].body).toMatch(/option/);
+    expect(snoozeCopy("Launch portfolio", "gentle").body).toMatch(/no pressure/);
   });
 });
 

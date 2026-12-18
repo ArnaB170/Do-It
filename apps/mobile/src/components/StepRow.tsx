@@ -9,24 +9,29 @@ import { colors, font, radius, space } from "@/lib/theme";
 interface Props {
   step: UiStep;
   index: number;
+  calm?: boolean;
   onToggle: (id: string, done: boolean) => void;
   onRename: (id: string, label: string) => void;
   onDelete: (id: string) => void;
 }
 
-export const StepRow = memo(function StepRow({ step, index, onToggle, onRename, onDelete }: Props) {
+export const StepRow = memo(function StepRow({ step, index, calm = false, onToggle, onRename, onDelete }: Props) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(step.label);
   const pop = useRef(new Animated.Value(step.done ? 1 : 0)).current;
 
   useEffect(() => {
+    if (calm) {
+      pop.setValue(step.done ? 1 : 0);
+      return;
+    }
     Animated.spring(pop, { toValue: step.done ? 1 : 0, useNativeDriver: true, speed: 28, bounciness: 8 }).start();
-  }, [step.done, pop]);
+  }, [step.done, calm, pop]);
   useEffect(() => { if (!editing) setText(step.label); }, [step.label, editing]);
 
   const toggle = () => {
     if (step.pending) return;
-    Haptics.selectionAsync().catch(() => {});
+    if (!calm) Haptics.selectionAsync().catch(() => {});
     onToggle(step.id, !step.done);
   };
   const commit = () => {

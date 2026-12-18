@@ -8,6 +8,8 @@ import { embedTarget } from "@/lib/embed-url";
 import { fromTarget, lockedWebViewProps } from "@/lib/locked-webview";
 import { wallpaperMessage, wallpaperSize } from "@/lib/wallpaper-request";
 import { liveSceneMessage, liveSceneSignature, type LiveWallpaperTaskInput } from "@/lib/live-wallpaper-state";
+import { updateFocusPrefs, useFocusPrefs } from "@/lib/preferences";
+import type { LiveWallpaperScope } from "@/lib/preferences-plan";
 import {
   isLiveWallpaperActive,
   isLiveWallpaperSupported,
@@ -27,7 +29,7 @@ const TARGET = embedTarget(process.env.EXPO_PUBLIC_WEB_URL);
 const TIMEOUT_MS = 30_000;
 const SCENE_TIMEOUT_MS = 8_000;
 
-type Phase = "idle" | "drawing" | "choose" | "saving" | "pinning";
+type Phase = "idle" | "drawing" | "choose" | "choose-live" | "saving" | "pinning";
 
 const HOW_TO = Platform.select({
   android: "Open your Gallery or Google Photos, open the image, tap ⋮ (or Use as / Set as), choose Wallpaper, then Lock screen.",
@@ -43,6 +45,7 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
   const liveSupported = isLiveWallpaperSupported();
   const pinnedId = usePinnedLiveTaskId();
   const isPinned = liveSupported && pinnedId === task.id;
+  const { prefs } = useFocusPrefs();
   const [liveActive, setLiveActive] = useState(() => (liveSupported ? isLiveWallpaperActive() : false));
 
   const [phase, setPhase] = useState<Phase>("idle");
@@ -125,16 +128,17 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
     });
   };
 
-  const useAsLiveWallpaper = async () => {
+  const useAsLiveWallpaper = async (scope: LiveWallpaperScope) => {
     setPhase("pinning");
     try {
+      await updateFocusPrefs({ liveWallpaperScope: scope });
       await pinLiveWallpaperTask(taskRef.current);
       await captureSceneNow(taskRef.current);
       setPhase("idle");
       const active = isLiveWallpaperActive();
       setLiveActive(active);
       if (active) {
-        onInfo?.("Live wallpaper updated to this task.");
+        onInfo?.(scope === "lock" ? "Live wallpaper updated (lock screen only)." : "Live wallpaper updated (home & lock screen).");
       } else {
         await openLiveWallpaperPicker();
         setLiveActive(isLiveWallpaperActive());
@@ -143,6 +147,12 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
       setPhase("idle");
       onError(e instanceof Error ? e.message : "Could not pin this task as live wallpaper.");
     }
+  };
+
+  const toggleLiveScope = async () => {
+    const nextScope: LiveWallpaperScope = prefs.liveWallpaperScope === "lock" ? "both" : "lock";
+    await updateFocusPrefs({ liveWallpaperScope: nextScope });
+    onInfo?.(nextScope === "lock" ? "Live wallpaper set to lock screen only." : "Live wallpaper set to home & lock screen.");
   };
 
   const openPicker = async () => {
@@ -298,9 +308,31 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={styles.liveTitle}>Live wallpaper pinned</Text>
                   <Text style={styles.liveSub}>
-                    {liveActive ? "Countdown, progress & steps update live." : "Tap Apply on phone to set Do-It as your live wallpaper."}
+                    {liveActive
+                      ? `${prefs.liveWallpaperScope === "lock" ? "Lock screen only" : "Home & lock screen"} · theme & steps update live.`
+                      : "Tap Apply on phone to set Do-It as your live wallpaper."}
                   </Text>
                 </View>
+              </View>
+              <View style={styles.scopePillRow}>
+                {([
+                  { key: "lock", label: "Lock screen only" },
+                  { key: "both", label: "Home & lock" },
+                ] as const).map((opt) => {
+                  const selected = prefs.liveWallpaperScope === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => { if (!selected) void toggleLiveScope(); }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      style={[styles.scopePill, selected && styles.scopePillActive]}
+                    >
+                      <Feather name={opt.key === "lock" ? "lock" : "layers"} size={13} color={selected ? colors.accent : colors.text2} />
+                      <Text style={[styles.scopePillText, selected && styles.scopePillTextActive]}>{opt.label}</Text>
+                    </Pressable>
+                  );
+                })}
               </View>
               <View style={styles.liveActions}>
                 <Button
@@ -317,11 +349,11 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
             <Button
               label="Use as live wallpaper"
               variant="secondary"
-              onPress={useAsLiveWallpaper}
+              onPress={() => setPhase("choose-live")}
               loading={phase === "pinning"}
               disabled={busy}
               icon={<Feather name="zap" size={16} color={colors.accent} />}
-              accessibilityHint="Pins this task to Do-It's live Android wallpaper with a live countdown and steps"
+              accessibilityHint="Pins this task to Do-It's live Android wallpaper with a live animated theme, countdown and steps"
             />
           )}
           <Button
@@ -364,7 +396,13 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
         </View>
       )}
 
-      <Modal visible={busy} transparent animationType="fade" statusBarTranslucent onRequestClose={phase === "choose" ? cancelChoice : () => {}}>
+      <Modal
+        visible={busy}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={phase === "choose" ? cancelChoice : phase === "choose-live" ? () => setPhase("idle") : () => {}}
+      >
         <View style={styles.backdrop}>
           {phase === "drawing" && TARGET && (
             // Hidden renderer: full window size so the page lays out normally, but invisible and untouchable.
@@ -394,6 +432,16 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
               <Choice icon="layers" label="Lock and home screen" onPress={() => setAs("both")} />
               <Choice icon="image" label="Save to gallery" onPress={() => { const u = fileUri; if (u) void toGallery(u); }} />
               <Pressable onPress={cancelChoice} accessibilityRole="button" style={({ pressed }) => [styles.cancel, pressed && { opacity: 0.7 }]}>
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+            </View>
+          ) : phase === "choose-live" ? (
+            <View style={styles.sheet} accessibilityViewIsModal>
+              <Text style={styles.sheetTitle}>Where should the live wallpaper show?</Text>
+              <Text style={styles.sheetSub}>The theme scene animates smoothly at 60fps. Lock-screen-only keeps your home screen calm and clean.</Text>
+              <Choice icon="lock" label="Lock screen only (Recommended)" primary onPress={() => { void useAsLiveWallpaper("lock"); }} />
+              <Choice icon="layers" label="Home & lock screen" onPress={() => { void useAsLiveWallpaper("both"); }} />
+              <Pressable onPress={() => setPhase("idle")} accessibilityRole="button" style={({ pressed }) => [styles.cancel, pressed && { opacity: 0.7 }]}>
                 <Text style={styles.cancelText}>Cancel</Text>
               </Pressable>
             </View>
@@ -432,6 +480,15 @@ const styles = StyleSheet.create({
   liveDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accent, marginTop: 6 },
   liveTitle: { color: colors.text, fontSize: font.size.md, fontWeight: "600" },
   liveSub: { color: colors.text2, fontSize: font.size.sm },
+  scopePillRow: { flexDirection: "row", gap: space.sm },
+  scopePill: {
+    flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6,
+    paddingVertical: space.xs + 2, paddingHorizontal: space.sm, borderRadius: radius.md,
+    borderWidth: 1, borderColor: colors.border, backgroundColor: colors.elevated,
+  },
+  scopePillActive: { borderColor: colors.accent, backgroundColor: "rgba(217,178,111,0.12)" },
+  scopePillText: { color: colors.text2, fontSize: font.size.xs, fontWeight: "600" },
+  scopePillTextActive: { color: colors.accent },
   liveActions: { flexDirection: "row", gap: space.sm, alignItems: "center" },
   card: {
     flexDirection: "row", alignItems: "center", gap: space.md, backgroundColor: colors.elevated,

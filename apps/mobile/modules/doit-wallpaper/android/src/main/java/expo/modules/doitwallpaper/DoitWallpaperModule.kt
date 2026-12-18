@@ -92,6 +92,11 @@ class DoitWallpaperModule : Module() {
       true
     }
 
+    AsyncFunction("updateLivePrefsAsync") { calmMode: Boolean, gentleOverdue: Boolean, hideTimer: Boolean, lockScreenOnly: Boolean ->
+      LiveWallpaperStore.updateDisplayPrefs(context, calmMode, gentleOverdue, hideTimer, lockScreenOnly)
+      true
+    }
+
     AsyncFunction("saveLiveSceneImageAsync") { fileUri: String, taskId: String ->
       val file = resolveCacheFile(fileUri)
       LiveWallpaperStore.saveSceneImage(context, file, taskId)

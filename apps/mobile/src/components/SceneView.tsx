@@ -29,6 +29,7 @@ interface Props {
   title?: string;
   /** 0–1, shown in the offline fallback. */
   progress: number;
+  reducedMotion?: boolean;
 }
 
 type Status = "loading" | "ready" | "error" | "unconfigured";
@@ -38,7 +39,7 @@ type Status = "loading" | "ready" | "error" | "unconfigured";
  * Only scene data is sent: theme id, step ids/labels/done, deadline, title and the clock.
  * No auth token, user id or cookies ever reach the page.
  */
-export function SceneView({ themeId, steps, deadline, title, progress }: Props) {
+export function SceneView({ themeId, steps, deadline, title, progress, reducedMotion = false }: Props) {
   const theme: ThemeId = isThemeId(themeId) ? themeId : DEFAULT_THEME;
   const { aspect, background } = useMemo(() => {
     const meta = validateTheme(themes[theme]).config.meta;
@@ -54,11 +55,11 @@ export function SceneView({ themeId, steps, deadline, title, progress }: Props) 
   const readyRef = useRef(false);
 
   // The scene data (without the clock); re-sent whenever it changes so the scene animates in place.
-  const sceneKey = useMemo(() => JSON.stringify({ theme, steps, deadline, title }), [theme, steps, deadline, title]);
+  const sceneKey = useMemo(() => JSON.stringify({ theme, steps, deadline, title, reducedMotion }), [theme, steps, deadline, title, reducedMotion]);
   const send = useCallback(() => {
     if (!readyRef.current || !ref.current) return;
-    ref.current.postMessage(encodeSceneMessage({ themeId: theme, steps, deadline, title, now: Date.now() }));
-  }, [theme, steps, deadline, title]);
+    ref.current.postMessage(encodeSceneMessage({ themeId: theme, steps, deadline, title, now: Date.now(), ...(reducedMotion ? { reducedMotion: true } : {}) }));
+  }, [theme, steps, deadline, title, reducedMotion]);
 
   useEffect(() => { send(); }, [sceneKey, send]);
 

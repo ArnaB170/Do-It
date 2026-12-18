@@ -30,12 +30,21 @@ describe("live wallpaper state", () => {
 
   it("encodes task state cleanly without auth fields", () => {
     const now = new Date("2026-12-14T10:00:00Z");
-    const raw = encodeLiveWallpaperState(baseTask, now);
+    const raw = encodeLiveWallpaperState(baseTask, now, {
+      calmMode: true,
+      gentleOverdue: true,
+      hideTimer: true,
+      liveWallpaperScope: "lock",
+    });
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     expect(Object.keys(parsed).sort()).toEqual([
       "background",
+      "calmMode",
       "deadlineEndMs",
       "deadlineStartMs",
+      "gentleOverdue",
+      "hideTimer",
+      "lockScreenOnly",
       "steps",
       "taskId",
       "themeId",
@@ -47,6 +56,10 @@ describe("live wallpaper state", () => {
       themeId: "potion-jar",
       background: "#140d0c",
       title: "Ship live wallpaper",
+      calmMode: true,
+      gentleOverdue: true,
+      hideTimer: true,
+      lockScreenOnly: true,
       deadlineStartMs: Date.parse("2026-12-10T00:00:00Z"),
       deadlineEndMs: Date.parse("2026-12-20T00:00:00Z"),
       updatedAtMs: now.getTime(),

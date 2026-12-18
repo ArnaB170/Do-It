@@ -18,6 +18,8 @@ describe("parseSceneMessage", () => {
     expect(m!.deadline.end.toISOString()).toBe("2026-12-20T00:00:00.000Z");
     expect(m!.now?.toISOString()).toBe("2026-12-10T00:00:00.000Z");
     expect(m!.title).toBe("Make a cake");
+    expect(m!.reducedMotion).toBeUndefined();
+    expect(parseSceneMessage(encodeSceneMessage({ ...good, reducedMotion: true }))!.reducedMotion).toBe(true);
     expect(parseSceneMessage(encodeSceneMessage({ ...good, deadline: { start: 0, end: 86_400_000 }, now: undefined }))!.now).toBeUndefined();
   });
 

@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, RefreshControl, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Feather } from "@expo/vector-icons";
-import { deleteTask, getTask, LIMITS, type Step, type Task } from "@do-it/data";
+import { addStep, deleteTask, getTask, LIMITS, toggleStep, updateTask, type Step, type Task } from "@do-it/data";
 import { derive, formatTimeLeft, paceStatus, timeLeft } from "@do-it/scene-core";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/lib/toast";
 import { useSteps } from "@/lib/useSteps";
 import { useNow } from "@/lib/useNow";
 import { formatDeadline, pct, signedPct, themeName } from "@/lib/format";
-import { Button, Card, Eyebrow, Field, Pill, ProgressBar } from "@/components/ui";
+import { reschedulePresets } from "@/lib/adhd-helpers";
+import { updateFocusPrefs, useFocusPrefs } from "@/lib/preferences";
+import { Button, Card, Eyebrow, Field, IconButton, Pill, ProgressBar } from "@/components/ui";
 import { EditTask } from "@/components/EditTask";
+import { FocusSheet } from "@/components/FocusSheet";
 import { StepRow } from "@/components/StepRow";
 import { SceneView, type SceneStep } from "@/components/SceneView";
 import { WallpaperButton } from "@/components/WallpaperButton";
 import { unpinLiveWallpaperTask, usePinnedLiveTaskId } from "@/lib/live-wallpaper";
 import { cancelTaskReminders, syncSingleTaskReminders } from "@/lib/notifications";
-import { colors, font, space, toneColor } from "@/lib/theme";
+import { colors, font, radius, space, toneColor } from "@/lib/theme";
 
 type Load = { state: "loading" } | { state: "missing" } | { state: "error"; message: string } | { state: "ready"; task: Task };
 
@@ -59,6 +62,8 @@ export default function TaskScreen() {
 
 function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refreshing: boolean; onRefresh: () => void; onSaved: (t: Omit<Task, "steps">) => void }) {
   const [editing, setEditing] = useState(false);
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const addFocused = useRef(false);
@@ -66,7 +71,8 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
   const viewHeight = useRef(0);
   const toast = useToast();
   const pinnedLiveTaskId = usePinnedLiveTaskId();
-  const now = useNow(1000);
+  const { prefs } = useFocusPrefs();
+  const now = useNow(prefs.calmMode || prefs.hideTimer ? 60_000 : 1000);
   const { steps, toggle, rename, add, remove } = useSteps(supabase, task.id, task.steps as Step[], toast.error);
   const [next, setNext] = useState("");
   const addRef = useRef<TextInputInstance>(null);
@@ -136,6 +142,44 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
     setNext("");
   };
 
+  const rescheduleTo = async (label: string, nextDate: Date) => {
+    if (rescheduling) return;
+    setRescheduling(true);
+    try {
+      const updated = await updateTask(supabase, task.id, { deadlineEnd: nextDate });
+      onSaved(updated);
+      toast.info(`Moved to ${label.toLowerCase()}.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not reschedule the task.");
+    } finally {
+      setRescheduling(false);
+    }
+  };
+
+  const restoreStep = async (label: string, done: boolean) => {
+    try {
+      const created = await addStep(supabase, task.id, { label });
+      if (done) await toggleStep(supabase, created.id, true);
+      onRefresh();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not restore the step.");
+    }
+  };
+
+  const removeWithUndo = (id: string) => {
+    const target = steps.find((s) => s.id === id);
+    void remove(id);
+    if (target) {
+      toast.info("Step removed", {
+        label: "Undo",
+        onPress: () => { void restoreStep(target.label, target.done); },
+      });
+    }
+  };
+
+  const gentleRollover = !d.finale && left.overdue && prefs.gentleOverdue;
+  const rolloverOptions = gentleRollover ? reschedulePresets(now) : [];
+
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding" keyboardVerticalOffset={96}>
       <Stack.Screen options={{ title: "" }} />
@@ -146,7 +190,7 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.elevated} />}
       >
-        <SceneView themeId={task.themeId} steps={sceneSteps} deadline={sceneDeadline} title={task.title} progress={d.progress} />
+        <SceneView themeId={task.themeId} steps={sceneSteps} deadline={sceneDeadline} title={task.title} progress={d.progress} reducedMotion={prefs.calmMode} />
 
         {editing ? (
           <EditTask task={task} onCancel={() => setEditing(false)} onSaved={(t) => { onSaved(t); setEditing(false); }} />
@@ -162,12 +206,51 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
         <Card style={{ gap: space.lg }}>
           <View style={styles.hero}>
             <View style={{ flex: 1 }}>
-              <Eyebrow>{d.finale ? "Finished" : left.overdue ? "Overdue by" : "Time left"}</Eyebrow>
+              <View style={styles.heroTopRow}>
+                <Eyebrow>
+                  {d.finale
+                    ? "Finished"
+                    : prefs.hideTimer
+                      ? "Progress"
+                      : gentleRollover
+                        ? "Needs a new date"
+                        : left.overdue
+                          ? "Overdue by"
+                          : "Time left"}
+                </Eyebrow>
+                {!d.finale && (
+                  <IconButton
+                    label={prefs.hideTimer ? "Show countdown timer" : "Hide countdown timer"}
+                    onPress={() => { void updateFocusPrefs({ hideTimer: !prefs.hideTimer }); }}
+                    style={{ width: 28, height: 28 }}
+                  >
+                    <Feather name={prefs.hideTimer ? "eye-off" : "eye"} size={15} color={colors.text3} />
+                  </IconButton>
+                )}
+              </View>
               <Text
-                style={[styles.countdown, left.overdue && !d.finale && { color: colors.bad }]}
-                accessibilityLabel={d.finale ? "Task complete" : `${formatTimeLeft(left)}${left.overdue ? "" : " left"}`}
+                style={[
+                  styles.countdown,
+                  !prefs.hideTimer && left.overdue && !d.finale && !gentleRollover && { color: colors.bad },
+                  !prefs.hideTimer && gentleRollover && { fontSize: 24, color: colors.text2 },
+                ]}
+                accessibilityLabel={
+                  d.finale
+                    ? "Task complete"
+                    : prefs.hideTimer
+                      ? `${d.doneCount} of ${d.total} steps complete`
+                      : gentleRollover
+                        ? "Needs a new date"
+                        : `${formatTimeLeft(left)}${left.overdue ? "" : " left"}`
+                }
               >
-                {d.finale ? "Done" : formatTimeLeft({ ...left, overdue: false })}
+                {d.finale
+                  ? "Done"
+                  : prefs.hideTimer
+                    ? `${d.doneCount} of ${d.total} steps`
+                    : gentleRollover
+                      ? "Ready when you are"
+                      : formatTimeLeft({ ...left, overdue: false })}
               </Text>
             </View>
             <View style={{ alignItems: "flex-end" }}>
@@ -175,6 +258,25 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
               <Text style={styles.bigPct}>{pct(d.progress)}</Text>
             </View>
           </View>
+
+          {gentleRollover && (
+            <View style={styles.rolloverBox}>
+              <Text style={styles.rolloverText}>Pick a calm new target date — zero guilt:</Text>
+              <View style={styles.rolloverChips}>
+                {rolloverOptions.map((opt) => (
+                  <Pressable
+                    key={opt.key}
+                    disabled={rescheduling}
+                    onPress={() => { void rescheduleTo(opt.label, opt.date); }}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.rolloverChip, pressed && { backgroundColor: colors.accentSoft }]}
+                  >
+                    <Text style={styles.rolloverChipText}>{opt.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          )}
 
           <View style={{ gap: space.sm }}>
             <ProgressBar value={d.progress} height={8} tint={d.finale ? colors.good : colors.accent} marker={d.finale ? undefined : d.timeUsed} />
@@ -186,14 +288,25 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
             <Stat label="Time used" value={pct(d.timeUsed)} />
             <View style={[styles.stat, { flex: 1.4 }]}>
               <Eyebrow>Pace</Eyebrow>
-              <View style={styles.paceRow} accessibilityLabel={`Pace ${signedPct(d.pace)}, ${status.label}`}>
-                <View style={[styles.paceDot, { backgroundColor: tone }]} />
-                <Text style={[styles.statValue, { color: tone }]}>{signedPct(d.pace)}</Text>
+              <View style={styles.paceRow} accessibilityLabel={`Pace ${signedPct(d.pace)}, ${gentleRollover ? "Needs new date" : status.label}`}>
+                <View style={[styles.paceDot, { backgroundColor: gentleRollover ? colors.text3 : tone }]} />
+                <Text style={[styles.statValue, { color: gentleRollover ? colors.text2 : tone }]}>{signedPct(d.pace)}</Text>
               </View>
-              <Text style={[styles.paceLabel, { color: tone }]}>{status.label}</Text>
+              <Text style={[styles.paceLabel, { color: gentleRollover ? colors.text2 : tone }]}>
+                {gentleRollover ? "Needs a new date" : status.label}
+              </Text>
             </View>
           </View>
         </Card>
+
+        {!d.finale && (
+          <Button
+            label="Focus mode · Can’t start?"
+            onPress={() => setFocusOpen(true)}
+            icon={<Feather name="target" size={16} color={colors.accentInk} />}
+            accessibilityHint="Shows only the next step and a 5-minute micro-sprint"
+          />
+        )}
 
         <WallpaperButton
           task={{ id: task.id, themeId: task.themeId, title: task.title, deadlineStart: task.deadlineStart, deadlineEnd: task.deadlineEnd, steps: sceneSteps }}
@@ -209,7 +322,7 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
           </View>
           {steps.length === 0 && <Text style={styles.emptyText}>No steps yet. Add the first one below.</Text>}
           {steps.map((s, i) => (
-            <StepRow key={s.id} step={s} index={i} onToggle={toggle} onRename={rename} onDelete={remove} />
+            <StepRow key={s.id} step={s} index={i} calm={prefs.calmMode} onToggle={toggle} onRename={rename} onDelete={removeWithUndo} />
           ))}
           <View style={styles.addRow}>
             <View style={{ flex: 1 }}>
@@ -234,6 +347,19 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
 
         <Button label="Delete task" variant="danger" onPress={confirmDelete} loading={deleting} icon={<Feather name="trash-2" size={16} color={colors.bad} />} />
       </ScrollView>
+
+      <FocusSheet
+        visible={focusOpen}
+        onClose={() => setFocusOpen(false)}
+        title={task.title}
+        themeId={task.themeId}
+        deadline={sceneDeadline}
+        steps={sceneSteps}
+        progress={d.progress}
+        calmMode={prefs.calmMode}
+        hideTimer={prefs.hideTimer}
+        onToggleStep={(stepId, doneVal) => { void toggle(stepId, doneVal); }}
+      />
     </KeyboardAvoidingView>
   );
 }
@@ -253,7 +379,13 @@ const styles = StyleSheet.create({
   title: { color: colors.text, fontSize: font.size.xxl, fontWeight: "700", letterSpacing: -0.6 },
   due: { color: colors.text2, fontSize: font.size.sm, ...font.tabular },
   hero: { flexDirection: "row", alignItems: "flex-end", gap: space.md },
+  heroTopRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
   countdown: { color: colors.text, fontSize: 34, fontWeight: "700", letterSpacing: -0.8, marginTop: 2, ...font.tabular },
+  rolloverBox: { gap: space.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.md },
+  rolloverText: { color: colors.text2, fontSize: font.size.sm },
+  rolloverChips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  rolloverChip: { borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.elevated, paddingHorizontal: space.md, paddingVertical: space.sm - 1 },
+  rolloverChipText: { color: colors.text, fontSize: font.size.sm, fontWeight: "500" },
   bigPct: { color: colors.accent, fontSize: 34, fontWeight: "700", letterSpacing: -0.8, marginTop: 2, ...font.tabular },
   markerNote: { color: colors.text3, fontSize: font.size.xs },
   stats: { flexDirection: "row", gap: space.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: space.lg },
