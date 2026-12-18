@@ -1,9 +1,23 @@
 /** Domain types, input validation and pure helpers (no I/O). */
 import type { Tables } from "./database.types";
 
-export const THEME_IDS = ["bonsai", "night-skyline", "potion-jar", "constellation", "naruto-pain"] as const;
-export type ThemeId = (typeof THEME_IDS)[number];
-export const isThemeId = (v: unknown): v is ThemeId => typeof v === "string" && (THEME_IDS as readonly string[]).includes(v);
+export const THEME_IDS = ["bonsai", "night-skyline", "potion-jar", "constellation", "naruto-pain", "zoro-workout"] as const;
+export type BuiltInThemeId = (typeof THEME_IDS)[number];
+export type ThemeId = BuiltInThemeId | (string & {});
+
+const THEME_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const remoteThemeIds = new Set<string>();
+
+/** Registers theme ids fetched from /api/themes so installed apps can save new web-deployed themes immediately. */
+export function registerRemoteThemeIds(ids: readonly string[]): void {
+  for (const id of ids) {
+    if (typeof id === "string" && THEME_SLUG_RE.test(id)) remoteThemeIds.add(id);
+  }
+}
+
+export const isThemeId = (v: unknown): v is ThemeId =>
+  typeof v === "string" &&
+  ((THEME_IDS as readonly string[]).includes(v) || remoteThemeIds.has(v));
 
 export const LIMITS = { title: 120, label: 200, steps: 100, weightMax: 100 } as const;
 

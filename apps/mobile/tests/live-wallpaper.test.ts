@@ -72,6 +72,10 @@ describe("live wallpaper state", () => {
     const naruto = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "naruto-pain" }, now));
     expect(naruto.themeId).toBe("naruto-pain");
     expect(naruto.background).toBe("#12101d");
+
+    const zoro = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "zoro-workout" }, now));
+    expect(zoro.themeId).toBe("zoro-workout");
+    expect(zoro.background).toBe("#121a21");
   });
 
   it("tracks visual scene signature across step completion, weights, and theme", () => {

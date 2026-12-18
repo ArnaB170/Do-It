@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useEffect } from "react";
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { router } from "expo-router";
 import { Feather } from "@expo/vector-icons";
@@ -7,6 +7,8 @@ import { supabase } from "@/lib/supabase";
 import { syncSingleTaskReminders } from "@/lib/notifications";
 import { useToast } from "@/lib/toast";
 import { THEME_CHOICES, splitSteps } from "@/lib/format";
+import { refreshThemeCatalog, useThemeCatalog } from "@/lib/theme-catalog";
+import { mergeThemeChoices } from "@/lib/theme-catalog-plan";
 import { Button, Card, Field, IconButton } from "@/components/ui";
 import { DeadlinePicker } from "@/components/DeadlinePicker";
 import { colors, font, radius, space } from "@/lib/theme";
@@ -40,6 +42,9 @@ export default function NewTask() {
   const stepInput = useRef<TextInputInstance>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const minDate = useMemo(() => new Date(), []);
+  const remoteThemes = useThemeCatalog();
+  const themeChoices = useMemo(() => mergeThemeChoices(THEME_CHOICES, remoteThemes), [remoteThemes]);
+  useEffect(() => { void refreshThemeCatalog(); }, []);
 
   const addFrom = (text: string) => {
     const labels = splitSteps(text).map((l) => l.slice(0, LIMITS.label));
@@ -110,7 +115,7 @@ export default function NewTask() {
         <Card style={{ gap: space.md }}>
           <Text style={styles.cardTitle}>Scene</Text>
           <View style={{ gap: space.sm }} accessibilityRole="radiogroup">
-            {THEME_CHOICES.map((t) => {
+            {themeChoices.map((t) => {
               const active = t.id === themeId;
               return (
                 <Pressable

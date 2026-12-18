@@ -2,7 +2,7 @@ import type { ThemeId } from "@do-it/data";
 import { THEME_META } from "@/lib/themes-meta";
 
 export function ThemeSwatch({ id, size = 20 }: { id: ThemeId; size?: number }) {
-  const [a, b, c] = THEME_META[id].colors;
+  const [a, b, c] = THEME_META[id]?.colors ?? ["#2e333c", "#d9b26f", "#f1efe9"];
   return (
     <span
       aria-hidden="true"

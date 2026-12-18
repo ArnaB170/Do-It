@@ -117,7 +117,7 @@ describe("format", () => {
   it("reads theme names from the theme JSON", () => {
     expect(themeName("bonsai")).toBe("Bonsai");
     expect(themeName("nope")).toBe("Unknown scene");
-    expect(THEME_CHOICES.map((t) => t.name)).toEqual(["Bonsai", "Night Skyline", "Potion Jar", "Constellation", "Naruto vs Pain"]);
+    expect(THEME_CHOICES.map((t) => t.name)).toEqual(["Bonsai", "Night Skyline", "Potion Jar", "Constellation", "Naruto vs Pain", "Zoro's Workout"]);
   });
   it("splits pasted lists and formats signed percentages", () => {
     expect(splitSteps("- one\n2. two\n\n• three ")).toEqual(["one", "two", "three"]);

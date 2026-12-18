@@ -70,7 +70,7 @@ function TaskList({ tasks }: { tasks: TaskSummary[] }) {
                 <div className={s.meta}>
                   {t.completedAt ? <>Finished <LocalTime iso={t.completedAt} /></> : <>Due <LocalTime iso={t.deadlineEnd} relative /></>}
                   <span className={s.dot} aria-hidden="true">·</span>
-                  <span>{THEME_META[t.themeId].name}</span>
+                  <span>{THEME_META[t.themeId]?.name ?? t.themeId}</span>
                 </div>
               </div>
               <div className={s.progress}>

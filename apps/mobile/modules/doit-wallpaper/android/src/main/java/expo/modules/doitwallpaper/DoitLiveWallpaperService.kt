@@ -100,6 +100,7 @@ class DoitLiveWallpaperService : WallpaperService() {
 
     // Reusable Paints & Typefaces (used on mainHandler render thread only, zero per-frame allocations)
     private val pixelBattleRenderer = PixelBattleRenderer()
+    private val zoroWorkoutRenderer = ZoroWorkoutRenderer()
     private val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     private val regularTypeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
 
@@ -522,6 +523,8 @@ class DoitLiveWallpaperService : WallpaperService() {
       canvas.drawRect(sceneBounds, fillPaint)
       if (state.themeId == "naruto-pain") {
         pixelBattleRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
+      } else if (state.themeId == "zoro-workout") {
+        zoroWorkoutRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
       } else {
         if (sceneBmp != null && sceneBmp.width > 0 && sceneBmp.height > 0) {
           canvas.drawBitmap(sceneBmp, null, sceneBounds, bitmapPaint)
@@ -1079,6 +1082,7 @@ class DoitLiveWallpaperService : WallpaperService() {
         "potion-jar" -> "Potion Jar"
         "constellation" -> "Constellation"
         "naruto-pain" -> "Naruto vs Pain"
+        "zoro-workout" -> "Zoro's Workout"
         else -> "Do-It"
       }
       textPaint.textAlign = Paint.Align.CENTER
@@ -1206,6 +1210,11 @@ class DoitLiveWallpaperService : WallpaperService() {
         Color.rgb(0xf5, 0x7c, 0x20),
         Color.rgb(0x55, 0xd8, 0xff),
         Color.rgb(0xcc, 0x1f, 0x30)
+      )
+      "zoro-workout" -> intArrayOf(
+        Color.rgb(0x53, 0xbf, 0x5a),
+        Color.rgb(0xff, 0xd2, 0x3f),
+        Color.rgb(0xc7, 0x5c, 0xd4)
       )
       else -> intArrayOf(
         Color.rgb(0xd9, 0xb2, 0x6f),

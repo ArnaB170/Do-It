@@ -86,7 +86,7 @@ export function TaskView({ initial }: { initial: Task }) {
             aria-label="Task title"
           />
           <div className={s.meta}>
-            <span className={s.metaItem}><ThemeSwatch id={initial.themeId} size={14} /> {THEME_META[initial.themeId].name}</span>
+            <span className={s.metaItem}><ThemeSwatch id={initial.themeId} size={14} /> {THEME_META[initial.themeId]?.name ?? initial.themeId}</span>
             <span className={s.metaItem}>Due <LocalTime iso={initial.deadlineEnd} relative /></span>
           </div>
         </div>

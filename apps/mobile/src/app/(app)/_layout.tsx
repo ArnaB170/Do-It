@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { initNotifications, snoozeReminderAsync, syncSingleTaskReminders } from "@/lib/notifications";
 import { ACTION_MOVE_TOMORROW, ACTION_SNOOZE_15M } from "@/lib/notifications-plan";
 import { initFocusPrefs } from "@/lib/preferences";
+import { initThemeCatalog } from "@/lib/theme-catalog";
 import { colors } from "@/lib/theme";
 
 export default function AppLayout() {
@@ -14,6 +15,7 @@ export default function AppLayout() {
   useEffect(() => {
     void initNotifications();
     void initFocusPrefs();
+    void initThemeCatalog();
 
     const handleResponse = async (response: Notifications.NotificationResponse | null) => {
       if (!response) return;

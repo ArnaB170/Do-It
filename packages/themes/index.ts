@@ -3,6 +3,7 @@ import nightSkyline from "./night-skyline.json";
 import potionJar from "./potion-jar.json";
 import constellation from "./constellation.json";
 import narutoPain from "./naruto-pain.json";
+import zoroWorkout from "./zoro-workout.json";
 
 /** Raw theme JSON (validate with validateTheme from @do-it/scene-core before rendering). */
 export const themes = {
@@ -11,6 +12,7 @@ export const themes = {
   "potion-jar": potionJar as unknown,
   constellation: constellation as unknown,
   "naruto-pain": narutoPain as unknown,
+  "zoro-workout": zoroWorkout as unknown,
 } as const;
 
 export type ThemeId = keyof typeof themes;

@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Zoro's Workout",
+    "description": "16-bit Thousand Sunny deck: Zoro naps at 0%, wakes up when you start, and escalates from 500 KG pushups to 4-ton Haki lifts as you finish steps.",
+    "palette": [
+      "#121a21",
+      "#1c2c3a",
+      "#295370",
+      "#53bf5a",
+      "#2e8f42",
+      "#1b592c",
+      "#ffd23f",
+      "#f0be96",
+      "#c78d66",
+      "#1c1d28",
+      "#36394a",
+      "#6e472b",
+      "#472c1a",
+      "#c75cd4",
+      "#69e0ff",
+      "#f7f4eb"
+    ],
+    "background": "#121a21",
+    "viewBox": [
+      480,
+      320
+    ],
+    "seed": 33,
+    "renderer": "pixel-zoro"
+  },
+  "defs": {
+    "gradients": [],
+    "filters": []
+  },
+  "layers": [
+    {
+      "kind": "shape",
+      "id": "bg",
+      "nodes": [
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 0,
+          "w": 480,
+          "h": 320,
+          "fill": "$0"
+        }
+      ]
+    }
+  ],
+  "onStepComplete": [],
+  "onStepUndo": [],
+  "milestones": [],
+  "finale": {
+    "duration": 2.5,
+    "effects": []
+  }
+}

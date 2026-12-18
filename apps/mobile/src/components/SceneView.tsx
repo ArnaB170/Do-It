@@ -4,8 +4,9 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useIsFocused } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { EMBED_READY, encodeSceneMessage, validateTheme } from "@do-it/scene-core";
-import { isThemeId, type ThemeId } from "@do-it/data";
+import { isThemeId, type BuiltInThemeId, type ThemeId } from "@do-it/data";
 import { themes } from "@do-it/themes";
+import { getThemeCatalogEntry } from "@/lib/theme-catalog";
 import { embedTarget } from "@/lib/embed-url";
 import { fromTarget, lockedWebViewProps } from "@/lib/locked-webview";
 import { ProgressBar } from "@/components/ui";
@@ -42,9 +43,16 @@ type Status = "loading" | "ready" | "error" | "unconfigured";
 export function SceneView({ themeId, steps, deadline, title, progress, reducedMotion = false }: Props) {
   const theme: ThemeId = isThemeId(themeId) ? themeId : DEFAULT_THEME;
   const { aspect, background } = useMemo(() => {
-    const meta = validateTheme(themes[theme]).config.meta;
-    const bg = meta.background;
-    return { aspect: meta.viewBox[0] / meta.viewBox[1], background: /^#[0-9a-f]{3,8}$/i.test(bg) ? bg : colors.surface };
+    const remote = getThemeCatalogEntry(theme);
+    if (Object.prototype.hasOwnProperty.call(themes, theme)) {
+      const meta = validateTheme(themes[theme as BuiltInThemeId]).config.meta;
+      const bg = meta.background;
+      return { aspect: meta.viewBox[0] / meta.viewBox[1], background: /^#[0-9a-f]{3,8}$/i.test(bg) ? bg : colors.surface };
+    }
+    if (remote) {
+      return { aspect: remote.aspect, background: /^#[0-9a-f]{3,8}$/i.test(remote.background) ? remote.background : colors.surface };
+    }
+    return { aspect: 1.5, background: colors.surface };
   }, [theme]);
 
   // WebView<{}>: the default generic (undefined) collapses its props type to never in TS 6.

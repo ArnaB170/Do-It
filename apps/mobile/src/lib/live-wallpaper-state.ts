@@ -1,7 +1,8 @@
 /** Pure live-wallpaper state serialization and scene-export helpers (unit-tested in Node). */
-import { isThemeId } from "@do-it/data";
+import { isThemeId, type BuiltInThemeId } from "@do-it/data";
 import { themes } from "@do-it/themes";
 import { DEFAULT_FOCUS_PREFS, type FocusPrefs } from "./preferences-plan";
+import { getThemeCatalogEntry } from "./theme-catalog-plan";
 import { wallpaperMessage, type WallpaperTask } from "./wallpaper-request";
 
 export const LIVE_SCENE_SIZE = { width: 960, height: 640, safeTop: 0 } as const;
@@ -13,7 +14,11 @@ export interface LiveWallpaperTaskInput extends WallpaperTask {
 /** Theme background color from @do-it/themes, validated as a hex color. */
 export function themeBackground(themeId: string): string {
   const id = isThemeId(themeId) ? themeId : "bonsai";
-  const raw = ((themes[id] as { meta?: { background?: unknown } }).meta ?? {}).background;
+  if (!Object.prototype.hasOwnProperty.call(themes, id)) {
+    const remote = getThemeCatalogEntry(id)?.background;
+    return remote && /^#[0-9a-f]{3,8}$/i.test(remote) ? remote : "#0e0f11";
+  }
+  const raw = ((themes[id as BuiltInThemeId] as { meta?: { background?: unknown } }).meta ?? {}).background;
   return typeof raw === "string" && /^#[0-9a-f]{3,8}$/i.test(raw) ? raw : "#0e0f11";
 }
 

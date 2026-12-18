@@ -1,7 +1,8 @@
 /** Presentation helpers only (no progress or time math: that lives in @do-it/scene-core). */
 import { toPlainText } from "@do-it/scene-core";
-import { THEME_IDS, isThemeId, type ThemeId } from "@do-it/data";
+import { THEME_IDS, isThemeId, type BuiltInThemeId, type ThemeId } from "@do-it/data";
 import { themes } from "@do-it/themes";
+import { getThemeCatalogEntry } from "./theme-catalog-plan";
 
 export const pct = (v: number) => `${Math.round(v * 100)}%`;
 export const signedPct = (v: number) => {
@@ -10,14 +11,19 @@ export const signedPct = (v: number) => {
 };
 
 /** Theme display info comes from the theme JSON itself (meta.name), as plain text. */
-function meta(id: ThemeId): { name?: unknown } {
+function meta(id: BuiltInThemeId): { name?: unknown } {
   return ((themes[id] as { meta?: unknown }).meta ?? {}) as { name?: unknown };
 }
 
 export function themeName(id: string): string {
+  const remote = getThemeCatalogEntry(id);
+  if (remote?.name) return toPlainText(remote.name);
   if (!isThemeId(id)) return "Unknown scene";
-  const raw = meta(id).name;
-  return typeof raw === "string" && raw.trim() ? toPlainText(raw) : id;
+  if (Object.prototype.hasOwnProperty.call(themes, id)) {
+    const raw = meta(id as BuiltInThemeId).name;
+    if (typeof raw === "string" && raw.trim()) return toPlainText(raw);
+  }
+  return id;
 }
 
 export const THEME_CHOICES: { id: ThemeId; name: string }[] = THEME_IDS.map((id) => ({ id, name: themeName(id) }));
