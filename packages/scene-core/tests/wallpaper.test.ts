@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   encodeSceneMessage, encodeWallpaperScene, parseSceneMessage, parseWallpaperResult, parseWallpaperScene,
-  pickWallpaperSteps, wallpaperLayout, WALLPAPER_MAX_SIDE,
+  pickWallpaperSteps, wallpaperLayout, WALLPAPER_EXPORT_SCENE, WALLPAPER_MAX_SIDE,
 } from "../src";
 
 const base = {
@@ -25,11 +25,12 @@ describe("parseWallpaperScene", () => {
   });
   it("ignores malformed input", () => {
     for (const bad of [
-      "export", "ready", "{}", encodeSceneMessage(base), // no size
+      "export", WALLPAPER_EXPORT_SCENE, "ready", "{}", encodeSceneMessage(base), // no size
       encodeWallpaperScene({ ...base, width: 10, height: 2400, safeTop: 0 }),
       encodeWallpaperScene({ ...base, width: Number.NaN, height: 2400, safeTop: 0 }),
       JSON.stringify({ ...base, type: "scene", width: "1080", height: 2400 }),
     ]) expect(parseWallpaperScene(bad)).toBeNull();
+    expect(WALLPAPER_EXPORT_SCENE).toBe("export-scene");
     // the plain /embed parser still accepts a wallpaper message (extra keys are dropped)
     expect(parseSceneMessage(encodeWallpaperScene({ ...base, width: 1080, height: 2400, safeTop: 0 }))).not.toBeNull();
   });

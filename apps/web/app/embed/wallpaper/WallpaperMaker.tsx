@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  EMBED_READY, WALLPAPER_EXPORT, parseWallpaperScene, solidPaint, validateTheme, wallpaperLayout,
+  EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, WALLPAPER_MAX_SIDE, parseWallpaperScene, solidPaint, validateTheme, wallpaperLayout,
   type WallpaperScene,
 } from "@do-it/scene-core";
 import { themes } from "@do-it/themes";
 import { ProgressScene } from "@/lib/scene-renderer";
-import { composeWallpaper } from "./compose";
+import { composeSceneOnly, composeWallpaper } from "./compose";
 
 declare global {
   interface Window {
@@ -87,7 +87,7 @@ export function WallpaperMaker() {
   const dpr = typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1);
 
   useEffect(() => {
-    const exportPng = async () => {
+    const exportPng = async (mode: "full" | "scene") => {
       if (busy.current) return;
       busy.current = true;
       try {
@@ -107,25 +107,35 @@ export function WallpaperMaker() {
         const particles = box.querySelector("canvas");
         const t = validateTheme(themeFor(s.themeId)).config;
         const aspect = t.meta.viewBox[0] / t.meta.viewBox[1];
-        const L = wallpaperLayout(s.width, s.height, s.safeTop, aspect);
-        const family = getComputedStyle(document.documentElement).getPropertyValue("--font-geist-sans").trim() || "system-ui, sans-serif";
-        const fontFamily = `${family}, system-ui, sans-serif`;
-        await loadFonts(family);
-        const image = await rasterizeSvg(svg, L.scene.w, L.scene.h);
+        const background = solidPaint(t.meta.background, t.meta.palette);
         const canvas = document.createElement("canvas");
-        composeWallpaper(canvas, {
-          scene: s,
-          sceneImage: image,
-          particles,
-          sceneAspect: aspect,
-          background: solidPaint(t.meta.background, t.meta.palette),
-          fontFamily,
-          now: s.now ?? new Date(),
-        });
+        let outW = s.width;
+        let outH = s.height;
+        if (mode === "scene") {
+          outW = s.width;
+          outH = Math.max(1, Math.min(WALLPAPER_MAX_SIDE, Math.round(s.width / aspect)));
+          const image = await rasterizeSvg(svg, outW, outH);
+          composeSceneOnly(canvas, { sceneImage: image, particles, background, width: outW, height: outH });
+        } else {
+          const L = wallpaperLayout(s.width, s.height, s.safeTop, aspect);
+          const family = getComputedStyle(document.documentElement).getPropertyValue("--font-geist-sans").trim() || "system-ui, sans-serif";
+          const fontFamily = `${family}, system-ui, sans-serif`;
+          await loadFonts(family);
+          const image = await rasterizeSvg(svg, L.scene.w, L.scene.h);
+          composeWallpaper(canvas, {
+            scene: s,
+            sceneImage: image,
+            particles,
+            sceneAspect: aspect,
+            background,
+            fontFamily,
+            now: s.now ?? new Date(),
+          });
+        }
         const dataUrl = canvas.toDataURL("image/png");
         const png = dataUrl.slice(dataUrl.indexOf(",") + 1);
         canvas.width = canvas.height = 0; // free the memory
-        send(JSON.stringify({ type: "wallpaper", png, width: s.width, height: s.height }));
+        send(JSON.stringify({ type: "wallpaper", png, width: outW, height: outH }));
       } catch (e) {
         send(JSON.stringify({ type: "wallpaper-error", message: e instanceof Error ? e.message : "Could not create the image." }));
       } finally {
@@ -135,7 +145,8 @@ export function WallpaperMaker() {
 
     const onMessage = (event: Event) => {
       const data = (event as MessageEvent).data;
-      if (data === WALLPAPER_EXPORT) { void exportPng(); return; }
+      if (data === WALLPAPER_EXPORT) { void exportPng("full"); return; }
+      if (data === WALLPAPER_EXPORT_SCENE) { void exportPng("scene"); return; }
       const msg = parseWallpaperScene(data);
       if (!msg) return; // not ours, or malformed: ignore
       sceneRef.current = msg;

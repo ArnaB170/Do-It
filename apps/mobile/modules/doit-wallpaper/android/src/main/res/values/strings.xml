@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="doit_live_wallpaper_label">Do-It Live Progress</string>
+  <string name="doit_live_wallpaper_description">Shows your pinned Do-It task with a live countdown, progress bar, and steps.</string>
+</resources>

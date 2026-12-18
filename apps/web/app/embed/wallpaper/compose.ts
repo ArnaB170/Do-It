@@ -78,6 +78,21 @@ function cover(ctx: CanvasRenderingContext2D, img: CanvasImageSource, aspect: nu
   ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
 }
 
+export function composeSceneOnly(
+  canvas: HTMLCanvasElement,
+  input: { sceneImage: CanvasImageSource; particles: HTMLCanvasElement | null; background: string; width: number; height: number },
+): void {
+  const { sceneImage, particles, background, width, height } = input;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas is not available.");
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(sceneImage, 0, 0, width, height);
+  if (particles && particles.width > 0 && particles.height > 0) ctx.drawImage(particles, 0, 0, width, height);
+}
+
 export function composeWallpaper(canvas: HTMLCanvasElement, input: ComposeInput): void {
   const { scene, sceneImage, particles, sceneAspect, background, fontFamily, now } = input;
   const W = scene.width, H = scene.height;

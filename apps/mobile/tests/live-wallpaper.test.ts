@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { parseWallpaperScene } from "@do-it/scene-core";
+import {
+  encodeLiveWallpaperState,
+  LIVE_SCENE_SIZE,
+  liveSceneMessage,
+  liveSceneSignature,
+  themeBackground,
+  type LiveWallpaperTaskInput,
+} from "../src/lib/live-wallpaper-state";
+
+const baseTask: LiveWallpaperTaskInput = {
+  id: "task-123",
+  themeId: "potion-jar",
+  title: "Ship live wallpaper",
+  deadlineStart: "2026-12-10T00:00:00Z",
+  deadlineEnd: "2026-12-20T00:00:00Z",
+  steps: [
+    { id: "s1", label: "Write store", done: true, weight: 2 },
+    { id: "s2", label: "Draw service", done: false, weight: 1 },
+  ],
+};
+
+describe("live wallpaper state", () => {
+  it("resolves theme backgrounds and falls back for unknown themes", () => {
+    expect(themeBackground("bonsai")).toBe("#e9e2d2");
+    expect(themeBackground("potion-jar")).toBe("#140d0c");
+    expect(themeBackground("not-a-theme")).toBe("#e9e2d2");
+  });
+
+  it("encodes task state cleanly without auth fields", () => {
+    const now = new Date("2026-12-14T10:00:00Z");
+    const raw = encodeLiveWallpaperState(baseTask, now);
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    expect(Object.keys(parsed).sort()).toEqual([
+      "background",
+      "deadlineEndMs",
+      "deadlineStartMs",
+      "steps",
+      "taskId",
+      "themeId",
+      "title",
+      "updatedAtMs",
+    ]);
+    expect(parsed).toMatchObject({
+      taskId: "task-123",
+      themeId: "potion-jar",
+      background: "#140d0c",
+      title: "Ship live wallpaper",
+      deadlineStartMs: Date.parse("2026-12-10T00:00:00Z"),
+      deadlineEndMs: Date.parse("2026-12-20T00:00:00Z"),
+      updatedAtMs: now.getTime(),
+    });
+
+    const fallback = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "unknown" }, now));
+    expect(fallback.themeId).toBe("bonsai");
+    expect(fallback.background).toBe("#e9e2d2");
+  });
+
+  it("tracks visual scene signature across step completion, weights, and theme", () => {
+    const sig0 = liveSceneSignature(baseTask);
+    const renamed: LiveWallpaperTaskInput = { ...baseTask, title: "Renamed title" };
+    expect(liveSceneSignature(renamed)).toBe(sig0);
+    expect(liveSceneSignature({ ...baseTask, themeId: "constellation" })).not.toBe(sig0);
+    expect(
+      liveSceneSignature({
+        ...baseTask,
+        steps: [
+          { id: "s1", label: "Write store", done: true, weight: 2 },
+          { id: "s2", label: "Draw service", done: true, weight: 1 },
+        ],
+      }),
+    ).not.toBe(sig0);
+  });
+
+  it("builds a valid 3:2 scene-only embed message", () => {
+    const msg = liveSceneMessage(baseTask, new Date("2026-12-14T10:00:00Z"));
+    const parsed = parseWallpaperScene(msg);
+    expect(parsed).toMatchObject({
+      width: LIVE_SCENE_SIZE.width,
+      height: LIVE_SCENE_SIZE.height,
+      safeTop: 0,
+      themeId: "potion-jar",
+      title: "Ship live wallpaper",
+    });
+  });
+});

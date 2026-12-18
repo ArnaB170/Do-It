@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import { ActivityIndicator, Alert, FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Link, router, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
@@ -10,30 +10,65 @@ import { useSession } from "@/lib/session";
 import { useToast } from "@/lib/toast";
 import { formatDeadline, pct, themeName } from "@/lib/format";
 import { useNow } from "@/lib/useNow";
-import { Button, IconButton, Pill, ProgressBar } from "@/components/ui";
+import { unpinLiveWallpaperTask, usePinnedLiveTaskId } from "@/lib/live-wallpaper";
+import { dismissNotificationPrompt, requestConsentAndEnable, syncAllTaskReminders, useNotificationPrefs } from "@/lib/notifications";
+import type { ReminderTask } from "@/lib/notifications-plan";
+import { Button, Card, IconButton, Pill, ProgressBar } from "@/components/ui";
 import { Logo } from "@/components/Logo";
+import { NotificationSettingsModal } from "@/components/NotificationSettingsModal";
 import { colors, font, radius, space } from "@/lib/theme";
 
 export default function Tasks() {
   const { session, signOut } = useSession();
   const toast = useToast();
+  const pinnedLiveTaskId = usePinnedLiveTaskId();
+  const { prefs, loaded: prefsLoaded } = useNotificationPrefs();
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [enablingNotifs, setEnablingNotifs] = useState(false);
   const [tasks, setTasks] = useState<TaskSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const now = useNow(30_000);
 
+  const reminderTasks = useMemo<ReminderTask[]>(
+    () =>
+      (tasks ?? []).map((t) => ({
+        id: t.id,
+        title: t.title,
+        deadlineEnd: t.deadlineEnd,
+        completed: !!t.completedAt,
+        doneCount: t.doneCount,
+        stepCount: t.stepCount,
+      })),
+    [tasks],
+  );
+
   const load = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
     try {
-      setTasks(await getTasks(supabase));
+      const nextTasks = await getTasks(supabase);
+      setTasks(nextTasks);
       setFailed(false);
+      if (pinnedLiveTaskId && !nextTasks.some((t) => t.id === pinnedLiveTaskId)) {
+        void unpinLiveWallpaperTask().catch(() => {});
+      }
+      void syncAllTaskReminders(
+        nextTasks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          deadlineEnd: t.deadlineEnd,
+          completed: !!t.completedAt,
+          doneCount: t.doneCount,
+          stepCount: t.stepCount,
+        })),
+      ).catch(() => {});
     } catch (e) {
       setFailed(true);
       toast.error(e instanceof Error ? e.message : "Could not load your tasks.");
     } finally {
       setRefreshing(false);
     }
-  }, [toast]);
+  }, [toast, pinnedLiveTaskId]);
 
   // Reload whenever the list comes back into view (e.g. after creating or editing a task).
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -43,6 +78,32 @@ export default function Tasks() {
       { text: "Cancel", style: "cancel" },
       { text: "Sign out", style: "destructive", onPress: () => { signOut().catch(() => toast.error("Could not sign out. Please try again.")); } },
     ]);
+  };
+
+  const enableFromBanner = async () => {
+    if (enablingNotifs) return;
+    setEnablingNotifs(true);
+    try {
+      const res = await requestConsentAndEnable(reminderTasks);
+      if (res.ok) {
+        toast.info("Deadline reminders enabled.");
+      } else if (!res.canAskAgain) {
+        Alert.alert(
+          "Allow notifications",
+          "Notifications are disabled in Android settings. Open settings to allow Do-It reminders.",
+          [
+            { text: "Not now", style: "cancel" },
+            { text: "Open settings", onPress: () => { Linking.openSettings().catch(() => {}); } },
+          ],
+        );
+      } else {
+        toast.error("Notification permission was declined.");
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not enable reminders.");
+    } finally {
+      setEnablingNotifs(false);
+    }
   };
 
   const open = tasks?.filter((t) => !t.completedAt) ?? [];
@@ -55,11 +116,19 @@ export default function Tasks() {
           <Logo size={26} />
           <Text style={styles.brandText}>Do-It</Text>
         </View>
-        <IconButton label="Account and sign out" onPress={confirmSignOut}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{(session?.user.email ?? "?").slice(0, 1).toUpperCase()}</Text>
-          </View>
-        </IconButton>
+        <View style={styles.headerRight}>
+          <IconButton label="Deadline reminders" onPress={() => setNotifOpen(true)}>
+            <View>
+              <Feather name="bell" size={20} color={prefs.enabled ? colors.accent : colors.text2} />
+              {prefs.enabled && <View style={styles.bellDot} />}
+            </View>
+          </IconButton>
+          <IconButton label="Account and sign out" onPress={confirmSignOut}>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{(session?.user.email ?? "?").slice(0, 1).toUpperCase()}</Text>
+            </View>
+          </IconButton>
+        </View>
       </View>
 
       {tasks === null && !failed ? (
@@ -71,17 +140,34 @@ export default function Tasks() {
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.elevated} />}
           ListHeaderComponent={
-            <View style={styles.titleRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.title}>Your tasks</Text>
+            <>
+              <View style={styles.titleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.title}>Your tasks</Text>
+                  {tasks && tasks.length > 0 && (
+                    <Text style={styles.sub}>{open.length} in progress{done.length ? ` · ${done.length} done` : ""}</Text>
+                  )}
+                </View>
                 {tasks && tasks.length > 0 && (
-                  <Text style={styles.sub}>{open.length} in progress{done.length ? ` · ${done.length} done` : ""}</Text>
+                  <Button label="New" onPress={() => router.push("/new")} icon={<Feather name="plus" size={16} color={colors.accentInk} />} style={{ minHeight: 40 }} />
                 )}
               </View>
-              {tasks && tasks.length > 0 && (
-                <Button label="New" onPress={() => router.push("/new")} icon={<Feather name="plus" size={16} color={colors.accentInk} />} style={{ minHeight: 40 }} />
+              {prefsLoaded && !prefs.enabled && !prefs.promptDismissed && tasks && tasks.length > 0 && (
+                <Card style={styles.promptCard}>
+                  <View style={styles.promptHead}>
+                    <Feather name="bell" size={18} color={colors.accent} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.promptTitle}>Get deadline reminders?</Text>
+                      <Text style={styles.promptSub}>Only if you want them — we'll nudge you before tasks are due.</Text>
+                    </View>
+                  </View>
+                  <View style={styles.promptActions}>
+                    <Button label="Not now" variant="ghost" onPress={() => { void dismissNotificationPrompt(); }} />
+                    <Button label="Enable" onPress={enableFromBanner} loading={enablingNotifs} style={{ flex: 1 }} />
+                  </View>
+                </Card>
               )}
-            </View>
+            </>
           }
           ListEmptyComponent={
             failed ? (
@@ -99,15 +185,23 @@ export default function Tasks() {
               </View>
             )
           }
-          renderItem={({ item }) => <TaskRow task={item} now={now} />}
+          renderItem={({ item }) => <TaskRow task={item} now={now} isLive={item.id === pinnedLiveTaskId} />}
           ItemSeparatorComponent={() => <View style={{ height: space.md }} />}
         />
       )}
+
+      <NotificationSettingsModal
+        visible={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        tasks={reminderTasks}
+        onError={toast.error}
+        onInfo={toast.info}
+      />
     </SafeAreaView>
   );
 }
 
-function TaskRow({ task, now }: { task: TaskSummary; now: Date }) {
+function TaskRow({ task, now, isLive }: { task: TaskSummary; now: Date; isLive: boolean }) {
   const complete = !!task.completedAt;
   const left = timeLeft(new Date(task.deadlineEnd), now);
   return (
@@ -128,6 +222,7 @@ function TaskRow({ task, now }: { task: TaskSummary; now: Date }) {
             {formatDeadline(task.deadlineEnd)}{complete ? "" : ` · ${formatTimeLeft(left)}${left.overdue ? "" : " left"}`}
           </Text>
           <View style={{ flex: 1 }} />
+          {isLive && <Pill tone="accent">Live</Pill>}
           <Pill>{themeName(task.themeId)}</Pill>
         </View>
         <Text style={styles.metaSteps}>{task.doneCount} of {task.stepCount} steps</Text>
@@ -139,6 +234,8 @@ function TaskRow({ task, now }: { task: TaskSummary; now: Date }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.xl, paddingVertical: space.sm },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: space.xs },
+  bellDot: { position: "absolute", top: -1, right: -1, width: 7, height: 7, borderRadius: 4, backgroundColor: colors.accent },
   brand: { flexDirection: "row", alignItems: "center", gap: space.sm + 2 },
   brandText: { color: colors.text, fontSize: font.size.lg, fontWeight: "700" },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.accent, alignItems: "center", justifyContent: "center" },
@@ -159,4 +256,9 @@ const styles = StyleSheet.create({
   emptyMark: { width: 56, height: 56, borderRadius: radius.lg, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center", marginBottom: space.sm },
   emptyTitle: { color: colors.text, fontSize: font.size.xl, fontWeight: "600" },
   emptyText: { color: colors.text2, fontSize: font.size.md, textAlign: "center", marginBottom: space.sm, maxWidth: 300 },
+  promptCard: { marginBottom: space.lg, gap: space.md, borderColor: "rgba(217,178,111,0.35)" },
+  promptHead: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
+  promptTitle: { color: colors.text, fontSize: font.size.md, fontWeight: "600" },
+  promptSub: { color: colors.text2, fontSize: font.size.sm },
+  promptActions: { flexDirection: "row", gap: space.sm, alignItems: "center" },
 });

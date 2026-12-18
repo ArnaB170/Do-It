@@ -10,6 +10,7 @@ import type { Step } from "./derive";
 import { parseJsonMessage, sceneFromJson, type SceneMessage, type SceneMessageInput } from "./embed";
 
 export const WALLPAPER_EXPORT = "export";
+export const WALLPAPER_EXPORT_SCENE = "export-scene";
 /** Longest side the page will draw; bigger requests are scaled down keeping the aspect ratio. */
 export const WALLPAPER_MAX_SIDE = 4096;
 export const WALLPAPER_MIN_SIDE = 320;

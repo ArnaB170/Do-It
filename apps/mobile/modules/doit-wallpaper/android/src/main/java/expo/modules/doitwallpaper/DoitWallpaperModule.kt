@@ -1,7 +1,11 @@
 package expo.modules.doitwallpaper
 
 import android.app.WallpaperManager
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
@@ -19,12 +23,23 @@ internal class WallpaperFailedException(cause: Throwable) :
   CodedException("Couldn't set the wallpaper: ${cause.localizedMessage}", cause)
 
 /**
- * Sets a PNG from the app's cache directory as the lock screen and/or home screen wallpaper,
- * using Android's WallpaperManager. Only files inside the app's own cache are accepted.
+ * Sets static wallpapers or feeds state/artwork to DoitLiveWallpaperService using Android's
+ * WallpaperManager. Only files inside the app's own cache directory are accepted.
  */
 class DoitWallpaperModule : Module() {
   private val context: Context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+
+  private fun resolveCacheFile(fileUri: String): File {
+    val path = Uri.parse(fileUri).path ?: throw WallpaperFileException("Invalid file URI.")
+    val file = File(path).canonicalFile
+    val cache = context.cacheDir.canonicalFile
+    if (!file.path.startsWith(cache.path + File.separator)) {
+      throw WallpaperFileException("Only images created by the app can be used.")
+    }
+    if (!file.isFile) throw WallpaperFileException("The image file is missing.")
+    return file
+  }
 
   override fun definition() = ModuleDefinition {
     Name("DoitWallpaper")
@@ -32,6 +47,21 @@ class DoitWallpaperModule : Module() {
     Function("isSupported") {
       val wm = WallpaperManager.getInstance(context)
       wm.isWallpaperSupported && wm.isSetWallpaperAllowed
+    }
+
+    Function("isLiveWallpaperSupported") {
+      val pm = context.packageManager
+      val wm = WallpaperManager.getInstance(context)
+      pm.hasSystemFeature(PackageManager.FEATURE_LIVE_WALLPAPER) && wm.isWallpaperSupported
+    }
+
+    Function("isLiveWallpaperActive") {
+      val info = WallpaperManager.getInstance(context).wallpaperInfo ?: return@Function false
+      info.packageName == context.packageName && info.serviceName == DoitLiveWallpaperService::class.java.name
+    }
+
+    Function("getPinnedTaskId") {
+      LiveWallpaperStore.getPinnedTaskId(context)
     }
 
     // Runs off the main thread (AsyncFunction default queue); decoding a full-screen PNG takes a moment.
@@ -43,14 +73,7 @@ class DoitWallpaperModule : Module() {
         else -> throw WallpaperFileException("Unknown target \"$target\".")
       }
 
-      val path = Uri.parse(fileUri).path ?: throw WallpaperFileException("Invalid file URI.")
-      val file = File(path).canonicalFile
-      val cache = context.cacheDir.canonicalFile
-      if (!file.path.startsWith(cache.path + File.separator)) {
-        throw WallpaperFileException("Only images created by the app can be used.")
-      }
-      if (!file.isFile) throw WallpaperFileException("The image file is missing.")
-
+      val file = resolveCacheFile(fileUri)
       val wm = WallpaperManager.getInstance(context)
       if (!wm.isWallpaperSupported || !wm.isSetWallpaperAllowed) throw WallpaperNotAllowedException()
 
@@ -60,6 +83,46 @@ class DoitWallpaperModule : Module() {
         throw WallpaperFailedException(e)
       } catch (e: java.io.IOException) {
         throw WallpaperFailedException(e)
+      }
+      true
+    }
+
+    AsyncFunction("saveLiveStateAsync") { stateJson: String ->
+      LiveWallpaperStore.saveState(context, stateJson)
+      true
+    }
+
+    AsyncFunction("saveLiveSceneImageAsync") { fileUri: String, taskId: String ->
+      val file = resolveCacheFile(fileUri)
+      LiveWallpaperStore.saveSceneImage(context, file, taskId)
+    }
+
+    AsyncFunction("clearLiveWallpaperAsync") {
+      LiveWallpaperStore.clear(context)
+      true
+    }
+
+    AsyncFunction("openLiveWallpaperPickerAsync") {
+      val component = ComponentName(context, DoitLiveWallpaperService::class.java)
+      val direct = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+        putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
+      }
+      val activity = appContext.currentActivity
+      try {
+        if (activity != null) {
+          activity.startActivity(direct)
+        } else {
+          direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(direct)
+        }
+      } catch (_: ActivityNotFoundException) {
+        val chooser = Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)
+        if (activity != null) {
+          activity.startActivity(chooser)
+        } else {
+          chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          context.startActivity(chooser)
+        }
       }
       true
     }

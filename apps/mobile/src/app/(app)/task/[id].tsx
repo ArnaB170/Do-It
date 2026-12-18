@@ -14,6 +14,8 @@ import { EditTask } from "@/components/EditTask";
 import { StepRow } from "@/components/StepRow";
 import { SceneView, type SceneStep } from "@/components/SceneView";
 import { WallpaperButton } from "@/components/WallpaperButton";
+import { unpinLiveWallpaperTask, usePinnedLiveTaskId } from "@/lib/live-wallpaper";
+import { cancelTaskReminders, syncSingleTaskReminders } from "@/lib/notifications";
 import { colors, font, space, toneColor } from "@/lib/theme";
 
 type Load = { state: "loading" } | { state: "missing" } | { state: "error"; message: string } | { state: "ready"; task: Task };
@@ -63,6 +65,7 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
   const stepsBottom = useRef(0);
   const viewHeight = useRef(0);
   const toast = useToast();
+  const pinnedLiveTaskId = usePinnedLiveTaskId();
   const now = useNow(1000);
   const { steps, toggle, rename, add, remove } = useSteps(supabase, task.id, task.steps as Step[], toast.error);
   const [next, setNext] = useState("");
@@ -92,10 +95,26 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
   }, [revealAdd]);
   useEffect(revealAdd, [steps.length, revealAdd]);
 
+  useEffect(() => {
+    if (steps.some((s) => s.pending)) return;
+    void syncSingleTaskReminders({
+      id: task.id,
+      title: task.title,
+      deadlineEnd: task.deadlineEnd,
+      completed: d.finale,
+      doneCount: d.doneCount,
+      stepCount: d.total,
+    }).catch(() => {});
+  }, [task.id, task.title, task.deadlineEnd, d.finale, d.doneCount, d.total, steps]);
+
   const remover = async () => {
     setDeleting(true);
     try {
       await deleteTask(supabase, task.id);
+      await cancelTaskReminders(task.id).catch(() => {});
+      if (pinnedLiveTaskId === task.id) {
+        await unpinLiveWallpaperTask().catch(() => {});
+      }
       if (router.canGoBack()) router.back();
       else router.replace("/");
     } catch (e) {
@@ -177,8 +196,9 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
         </Card>
 
         <WallpaperButton
-          task={{ themeId: task.themeId, title: task.title, deadlineStart: task.deadlineStart, deadlineEnd: task.deadlineEnd, steps: sceneSteps }}
+          task={{ id: task.id, themeId: task.themeId, title: task.title, deadlineStart: task.deadlineStart, deadlineEnd: task.deadlineEnd, steps: sceneSteps }}
           onError={toast.error}
+          onInfo={toast.info}
         />
 
         <View onLayout={(e) => { stepsBottom.current = e.nativeEvent.layout.y + e.nativeEvent.layout.height + space.md; revealAdd(); }}>

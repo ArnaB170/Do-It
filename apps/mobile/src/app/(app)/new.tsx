@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { createTask, LIMITS, validateNewTask, type ThemeId } from "@do-it/data";
 import { supabase } from "@/lib/supabase";
+import { syncSingleTaskReminders } from "@/lib/notifications";
 import { useToast } from "@/lib/toast";
 import { THEME_CHOICES, splitSteps } from "@/lib/format";
 import { Button, Card, Field, IconButton } from "@/components/ui";
@@ -61,6 +62,14 @@ export default function NewTask() {
     setSaving(true);
     try {
       const id = await createTask(supabase, input);
+      void syncSingleTaskReminders({
+        id,
+        title: title.trim(),
+        deadlineEnd: deadline.toISOString(),
+        completed: false,
+        doneCount: 0,
+        stepCount: pending.length,
+      }).catch(() => {});
       router.replace({ pathname: "/task/[id]", params: { id } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not create the task. Please try again.");

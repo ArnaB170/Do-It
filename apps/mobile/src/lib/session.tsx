@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+import { cancelAllReminders } from "./notifications";
+import { unpinLiveWallpaperTask } from "./live-wallpaper";
 
 interface SessionValue {
   session: Session | null;
@@ -32,6 +34,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     session,
     isLoading,
     signOut: async () => {
+      await cancelAllReminders().catch(() => {});
+      await unpinLiveWallpaperTask().catch(() => {});
       const { error } = await supabase.auth.signOut();
       // If the server can't be reached, still clear the local session so the user is signed out here.
       if (error) await supabase.auth.signOut({ scope: "local" });

@@ -49,6 +49,14 @@
             "photo"
           ]
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#d9b26f",
+          "defaultChannel": "deadline-reminders"
+        }
       ]
     ],
     "experiments": {

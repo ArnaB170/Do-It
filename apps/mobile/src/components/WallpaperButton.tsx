@@ -1,21 +1,33 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Dimensions, Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Dimensions, Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
-import { EMBED_READY, WALLPAPER_EXPORT, parseWallpaperResult } from "@do-it/scene-core";
+import { EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, parseWallpaperResult } from "@do-it/scene-core";
 import { embedTarget } from "@/lib/embed-url";
 import { fromTarget, lockedWebViewProps } from "@/lib/locked-webview";
-import { wallpaperMessage, wallpaperSize, type WallpaperTask } from "@/lib/wallpaper-request";
+import { wallpaperMessage, wallpaperSize } from "@/lib/wallpaper-request";
+import { liveSceneMessage, liveSceneSignature, type LiveWallpaperTaskInput } from "@/lib/live-wallpaper-state";
+import {
+  isLiveWallpaperActive,
+  isLiveWallpaperSupported,
+  openLiveWallpaperPicker,
+  pinLiveWallpaperTask,
+  savePinnedLiveScenePng,
+  syncPinnedLiveWallpaperState,
+  unpinLiveWallpaperTask,
+  usePinnedLiveTaskId,
+} from "@/lib/live-wallpaper";
 import { removeFile, saveFileToGallery, shareFile, writePng, type SaveOutcome } from "@/lib/save-wallpaper";
 import { isWallpaperModuleAvailable, setWallpaperAsync, type WallpaperTarget } from "../../modules/doit-wallpaper";
-import { Button } from "@/components/ui";
+import { Button, Card } from "@/components/ui";
 import { colors, font, radius, space } from "@/lib/theme";
 
 const TARGET = embedTarget(process.env.EXPO_PUBLIC_WEB_URL);
 const TIMEOUT_MS = 30_000;
+const SCENE_TIMEOUT_MS = 8_000;
 
-type Phase = "idle" | "drawing" | "choose" | "saving";
+type Phase = "idle" | "drawing" | "choose" | "saving" | "pinning";
 
 const HOW_TO = Platform.select({
   android: "Open your Gallery or Google Photos, open the image, tap ⋮ (or Use as / Set as), choose Wallpaper, then Lock screen.",
@@ -24,11 +36,15 @@ const HOW_TO = Platform.select({
 });
 
 /**
- * "Save as wallpaper": draws the task in a hidden, locked-down WebView (/embed/wallpaper), receives a PNG,
- * then either sets it directly as the lock/home screen (installed Android app, native DoitWallpaper module)
- * or saves it to the gallery, with the share sheet as fallback (Expo Go, iOS).
+ * Live wallpaper controls (on installed Android APK) plus "Save static image" / "Save as wallpaper":
+ * draws the task in a hidden, locked-down WebView (/embed/wallpaper), receives a PNG, and sets or saves it.
  */
-export function WallpaperButton({ task, onError }: { task: WallpaperTask; onError: (m: string) => void }) {
+export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaperTaskInput; onError: (m: string) => void; onInfo?: (m: string) => void }) {
+  const liveSupported = isLiveWallpaperSupported();
+  const pinnedId = usePinnedLiveTaskId();
+  const isPinned = liveSupported && pinnedId === task.id;
+  const [liveActive, setLiveActive] = useState(() => (liveSupported ? isLiveWallpaperActive() : false));
+
   const [phase, setPhase] = useState<Phase>("idle");
   const [run, setRun] = useState(0);
   const ref = useRef<WebView<{}>>(null); // WebView<{}>: the default generic collapses props to never in TS 6
@@ -37,7 +53,40 @@ export function WallpaperButton({ task, onError }: { task: WallpaperTask; onErro
   const insets = useSafeAreaInsets();
   const done = useRef(false);
 
-  // Give up if the page doesn't answer in time (offline, page not deployed yet…).
+  // Background scene-only capture for the Android Live Wallpaper service.
+  const [sceneJob, setSceneJob] = useState<{ run: number; task: LiveWallpaperTaskInput } | null>(null);
+  const sceneRef = useRef<WebView<{}>>(null);
+  const sceneResolveRef = useRef<(() => void) | null>(null);
+  const lastCapturedSig = useRef<string | null>(null);
+
+  const sceneSig = liveSceneSignature(task);
+
+  useEffect(() => {
+    if (!liveSupported) return;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "active") setLiveActive(isLiveWallpaperActive());
+    });
+    return () => sub.remove();
+  }, [liveSupported]);
+
+  // Immediately keep pinned live wallpaper countdown/steps/title state in sync.
+  useEffect(() => {
+    if (!isPinned) return;
+    syncPinnedLiveWallpaperState(taskRef.current).catch(() => {});
+  }, [isPinned, task.title, task.themeId, task.deadlineStart, task.deadlineEnd, sceneSig]);
+
+  // Silently refresh the live wallpaper's scene artwork when step completion or theme changes.
+  useEffect(() => {
+    if (!isPinned || !TARGET) return;
+    if (lastCapturedSig.current === sceneSig) return;
+    const timer = setTimeout(() => {
+      lastCapturedSig.current = sceneSig;
+      setSceneJob((prev) => ({ run: (prev?.run ?? 0) + 1, task: taskRef.current }));
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [isPinned, sceneSig]);
+
+  // Timeout guard for full static wallpaper export.
   useEffect(() => {
     if (phase !== "drawing") return;
     const id = setTimeout(() => finish(null, "Couldn't create the wallpaper. Check your connection and try again."), TIMEOUT_MS);
@@ -45,11 +94,74 @@ export function WallpaperButton({ task, onError }: { task: WallpaperTask; onErro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, run]);
 
-  const start = () => {
+  // Timeout guard for scene-only export.
+  useEffect(() => {
+    if (!sceneJob) return;
+    const id = setTimeout(() => {
+      setSceneJob(null);
+      sceneResolveRef.current?.();
+      sceneResolveRef.current = null;
+    }, SCENE_TIMEOUT_MS);
+    return () => clearTimeout(id);
+  }, [sceneJob]);
+
+  const startStatic = () => {
     if (!TARGET) { onError("Wallpapers need EXPO_PUBLIC_WEB_URL in apps/mobile/.env."); return; }
+    setSceneJob(null);
+    sceneResolveRef.current?.();
+    sceneResolveRef.current = null;
     done.current = false;
     setRun((n) => n + 1);
     setPhase("drawing");
+  };
+
+  const captureSceneNow = (targetTask: LiveWallpaperTaskInput): Promise<void> => {
+    if (!TARGET) return Promise.resolve();
+    lastCapturedSig.current = liveSceneSignature(targetTask);
+    return new Promise((resolve) => {
+      sceneResolveRef.current?.();
+      sceneResolveRef.current = resolve;
+      setSceneJob((prev) => ({ run: (prev?.run ?? 0) + 1, task: targetTask }));
+    });
+  };
+
+  const useAsLiveWallpaper = async () => {
+    setPhase("pinning");
+    try {
+      await pinLiveWallpaperTask(taskRef.current);
+      await captureSceneNow(taskRef.current);
+      setPhase("idle");
+      const active = isLiveWallpaperActive();
+      setLiveActive(active);
+      if (active) {
+        onInfo?.("Live wallpaper updated to this task.");
+      } else {
+        await openLiveWallpaperPicker();
+        setLiveActive(isLiveWallpaperActive());
+      }
+    } catch (e) {
+      setPhase("idle");
+      onError(e instanceof Error ? e.message : "Could not pin this task as live wallpaper.");
+    }
+  };
+
+  const openPicker = async () => {
+    try {
+      await openLiveWallpaperPicker();
+      setLiveActive(isLiveWallpaperActive());
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Could not open the live wallpaper picker.");
+    }
+  };
+
+  const unpin = async () => {
+    try {
+      await unpinLiveWallpaperTask();
+      lastCapturedSig.current = null;
+      onInfo?.("Live wallpaper unpinned.");
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Could not unpin the live wallpaper.");
+    }
   };
 
   const [fileUri, setFileUri] = useState<string | null>(null);
@@ -143,19 +255,115 @@ export function WallpaperButton({ task, onError }: { task: WallpaperTask; onErro
     else void finish(null, res.message);
   };
 
+  const onSceneMessage = (e: WebViewMessageEvent) => {
+    if (!TARGET || !fromTarget(e.nativeEvent.url, TARGET) || !sceneJob) return;
+    const data = e.nativeEvent.data;
+    if (data === EMBED_READY) {
+      sceneRef.current?.postMessage(liveSceneMessage(sceneJob.task, new Date()));
+      sceneRef.current?.postMessage(WALLPAPER_EXPORT_SCENE);
+      return;
+    }
+    const res = parseWallpaperResult(data);
+    if (!res) return;
+    const jobTaskId = sceneJob.task.id;
+    setSceneJob(null);
+    if (res.type === "wallpaper") {
+      savePinnedLiveScenePng(jobTaskId, res.png).catch(() => {}).finally(() => {
+        sceneResolveRef.current?.();
+        sceneResolveRef.current = null;
+      });
+    } else {
+      sceneResolveRef.current?.();
+      sceneResolveRef.current = null;
+    }
+  };
+
+  const failSceneJob = () => {
+    setSceneJob(null);
+    sceneResolveRef.current?.();
+    sceneResolveRef.current = null;
+  };
+
   const busy = phase !== "idle";
   const screen = Dimensions.get("window");
 
   return (
     <>
-      <Button
-        label="Save as wallpaper"
-        variant="secondary"
-        onPress={start}
-        loading={busy}
-        icon={<Feather name="smartphone" size={16} color={colors.text} />}
-        accessibilityHint="Creates a lock screen image of this task and saves it to your gallery"
-      />
+      {liveSupported ? (
+        <View style={{ gap: space.sm }}>
+          {isPinned ? (
+            <Card style={styles.liveCard}>
+              <View style={styles.liveHead}>
+                <View style={styles.liveDot} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={styles.liveTitle}>Live wallpaper pinned</Text>
+                  <Text style={styles.liveSub}>
+                    {liveActive ? "Countdown, progress & steps update live." : "Tap Apply on phone to set Do-It as your live wallpaper."}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.liveActions}>
+                <Button
+                  label={liveActive ? "Wallpaper picker" : "Apply on phone"}
+                  variant={liveActive ? "secondary" : "primary"}
+                  onPress={openPicker}
+                  icon={<Feather name="smartphone" size={16} color={liveActive ? colors.text : colors.accentInk} />}
+                  style={{ flex: 1 }}
+                />
+                <Button label="Unpin" variant="ghost" onPress={unpin} />
+              </View>
+            </Card>
+          ) : (
+            <Button
+              label="Use as live wallpaper"
+              variant="secondary"
+              onPress={useAsLiveWallpaper}
+              loading={phase === "pinning"}
+              disabled={busy}
+              icon={<Feather name="zap" size={16} color={colors.accent} />}
+              accessibilityHint="Pins this task to Do-It's live Android wallpaper with a live countdown and steps"
+            />
+          )}
+          <Button
+            label="Save static image"
+            variant="secondary"
+            onPress={startStatic}
+            loading={phase === "drawing" || phase === "saving"}
+            disabled={busy}
+            icon={<Feather name="image" size={16} color={colors.text} />}
+            accessibilityHint="Creates a static wallpaper image of this task"
+          />
+        </View>
+      ) : (
+        <Button
+          label="Save as wallpaper"
+          variant="secondary"
+          onPress={startStatic}
+          loading={busy}
+          icon={<Feather name="smartphone" size={16} color={colors.text} />}
+          accessibilityHint="Creates a lock screen image of this task and saves it to your gallery"
+        />
+      )}
+
+      {sceneJob && TARGET && (
+        <View pointerEvents="none" style={[styles.hidden, { width: screen.width, height: screen.height }]}>
+          <WebView
+            key={`scene-${sceneJob.run}`}
+            ref={sceneRef}
+            source={{ uri: `${TARGET.origin}/embed/wallpaper` }}
+            {...lockedWebViewProps(TARGET)}
+            onMessage={onSceneMessage}
+            onError={failSceneJob}
+            onHttpError={failSceneJob}
+            onContentProcessDidTerminate={failSceneJob}
+            onRenderProcessGone={failSceneJob}
+            style={{ backgroundColor: "transparent" }}
+            importantForAccessibility="no-hide-descendants"
+            accessibilityElementsHidden
+          />
+        </View>
+      )}
+
       <Modal visible={busy} transparent animationType="fade" statusBarTranslucent onRequestClose={phase === "choose" ? cancelChoice : () => {}}>
         <View style={styles.backdrop}>
           {phase === "drawing" && TARGET && (
@@ -192,7 +400,9 @@ export function WallpaperButton({ task, onError }: { task: WallpaperTask; onErro
           ) : (
             <View style={styles.card} accessibilityLiveRegion="polite">
               <ActivityIndicator color={colors.accent} />
-              <Text style={styles.cardText}>{phase === "saving" ? "Saving…" : "Creating wallpaper…"}</Text>
+              <Text style={styles.cardText}>
+                {phase === "saving" ? "Saving…" : phase === "pinning" ? "Preparing live wallpaper…" : "Creating wallpaper…"}
+              </Text>
             </View>
           )}
         </View>
@@ -217,6 +427,12 @@ function Choice({ icon, label, onPress, primary }: { icon: "lock" | "home" | "la
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" },
   hidden: { position: "absolute", left: 0, top: 0, opacity: 0 },
+  liveCard: { gap: space.md, borderColor: "rgba(217,178,111,0.35)" },
+  liveHead: { flexDirection: "row", alignItems: "flex-start", gap: space.md },
+  liveDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accent, marginTop: 6 },
+  liveTitle: { color: colors.text, fontSize: font.size.md, fontWeight: "600" },
+  liveSub: { color: colors.text2, fontSize: font.size.sm },
+  liveActions: { flexDirection: "row", gap: space.sm, alignItems: "center" },
   card: {
     flexDirection: "row", alignItems: "center", gap: space.md, backgroundColor: colors.elevated,
     borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderStrong, paddingVertical: space.lg, paddingHorizontal: space.xl,
