@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.view.Choreographer
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -101,6 +102,7 @@ class DoitLiveWallpaperService : WallpaperService() {
     // Reusable Paints & Typefaces (used on mainHandler render thread only, zero per-frame allocations)
     private val pixelBattleRenderer = PixelBattleRenderer()
     private val zoroWorkoutRenderer = ZoroWorkoutRenderer()
+    private val shadowMonarchRenderer = ShadowMonarchRenderer()
     private val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     private val regularTypeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
 
@@ -156,7 +158,12 @@ class DoitLiveWallpaperService : WallpaperService() {
         val nextLocked = when (action) {
           Intent.ACTION_SCREEN_OFF -> true
           Intent.ACTION_USER_PRESENT -> checkDeviceLocked()
-          Intent.ACTION_SCREEN_ON -> checkDeviceLocked()
+          Intent.ACTION_SCREEN_ON -> {
+            if (snapshot.state?.themeId == "shadow-monarch" && snapshot.state?.calmMode != true) {
+              shadowMonarchRenderer.onScreenWake()
+            }
+            checkDeviceLocked()
+          }
           else -> return
         }
         if (nextLocked != isDeviceLocked) {
@@ -197,6 +204,7 @@ class DoitLiveWallpaperService : WallpaperService() {
 
     override fun onCreate(surfaceHolder: SurfaceHolder?) {
       super.onCreate(surfaceHolder)
+      setTouchEventsEnabled(true)
       keyguardManager = applicationContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
       isDeviceLocked = checkDeviceLocked()
       registerLockReceiver()
@@ -221,9 +229,26 @@ class DoitLiveWallpaperService : WallpaperService() {
       scheduleDrawLoop()
     }
 
+    override fun onTouchEvent(event: MotionEvent?) {
+      if (event?.action == MotionEvent.ACTION_DOWN) {
+        val st = snapshot.state
+        if (st?.themeId == "shadow-monarch" && !st.calmMode && sceneBounds.width() > 0f && sceneBounds.height() > 0f) {
+          val nx = (event.x - sceneBounds.left) / sceneBounds.width()
+          val ny = (event.y - sceneBounds.top) / sceneBounds.height()
+          if (nx in 0f..1f && ny in 0f..1f) {
+            shadowMonarchRenderer.onTouch(nx, ny)
+          }
+        }
+      }
+      super.onTouchEvent(event)
+    }
+
     override fun onVisibilityChanged(visible: Boolean) {
       this.visible = visible
       if (visible) {
+        if (snapshot.state?.themeId == "shadow-monarch" && snapshot.state?.calmMode != true) {
+          shadowMonarchRenderer.onScreenWake()
+        }
         isDeviceLocked = checkDeviceLocked()
         lastLockCheckMs = SystemClock.uptimeMillis()
         lastAnimUptimeMs = lastLockCheckMs
@@ -525,6 +550,8 @@ class DoitLiveWallpaperService : WallpaperService() {
         pixelBattleRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
       } else if (state.themeId == "zoro-workout") {
         zoroWorkoutRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
+      } else if (state.themeId == "shadow-monarch") {
+        shadowMonarchRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
       } else {
         if (sceneBmp != null && sceneBmp.width > 0 && sceneBmp.height > 0) {
           canvas.drawBitmap(sceneBmp, null, sceneBounds, bitmapPaint)
@@ -1083,6 +1110,7 @@ class DoitLiveWallpaperService : WallpaperService() {
         "constellation" -> "Constellation"
         "naruto-pain" -> "Naruto vs Pain"
         "zoro-workout" -> "Zoro's Workout"
+        "shadow-monarch" -> "Shadow Monarch"
         else -> "Do-It"
       }
       textPaint.textAlign = Paint.Align.CENTER
@@ -1215,6 +1243,11 @@ class DoitLiveWallpaperService : WallpaperService() {
         Color.rgb(0x53, 0xbf, 0x5a),
         Color.rgb(0xff, 0xd2, 0x3f),
         Color.rgb(0xc7, 0x5c, 0xd4)
+      )
+      "shadow-monarch" -> intArrayOf(
+        Color.rgb(0x9d, 0x4e, 0xdd),
+        Color.rgb(0x3d, 0xf2, 0xff),
+        Color.rgb(0xe0, 0xaa, 0xff)
       )
       else -> intArrayOf(
         Color.rgb(0xd9, 0xb2, 0x6f),

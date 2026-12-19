@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Shadow Monarch",
+    "description": "16-bit Solo-style dungeon raid: each completed step triggers an ARISE shadow extraction that adds a new general to your live fighting shadow army, culminating in a boss-statue shatter and royal kneel.",
+    "palette": [
+      "#07070e",
+      "#0e0f1f",
+      "#181a33",
+      "#3df2ff",
+      "#189cc4",
+      "#9d4edd",
+      "#c77dff",
+      "#e0aaff",
+      "#ff2e54",
+      "#b51938",
+      "#ffd24c",
+      "#f4f1fb",
+      "#141626",
+      "#292e4a",
+      "#5b6487",
+      "#080710"
+    ],
+    "background": "#07070e",
+    "viewBox": [480, 320],
+    "seed": 47,
+    "renderer": "pixel-monarch"
+  },
+  "defs": {
+    "gradients": [],
+    "filters": []
+  },
+  "layers": [
+    {
+      "kind": "shape",
+      "id": "bg",
+      "nodes": [
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 0,
+          "w": 480,
+          "h": 320,
+          "fill": "$0"
+        }
+      ]
+    }
+  ],
+  "onStepComplete": [],
+  "onStepUndo": [],
+  "milestones": [],
+  "finale": {
+    "duration": 2.5,
+    "effects": []
+  }
+}

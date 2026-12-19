@@ -25,6 +25,7 @@ import {
 import { renderDefs, renderNodes, enterAttr, staticTransform, newBudget, HIDDEN, fmtN, type RenderCtx } from "./render";
 import { PixelBattleScene } from "./PixelBattleScene";
 import { ZoroWorkoutScene } from "./ZoroWorkoutScene";
+import { ShadowMonarchScene } from "./ShadowMonarchScene";
 import { SceneRuntime } from "./runtime";
 import styles from "./ProgressScene.module.css";
 
@@ -75,6 +76,21 @@ export function ProgressScene(props: ProgressSceneProps) {
     return (
       <SceneBoundary resetKey={props.config} fallback={<SceneInner {...props} config={fallbackTheme()} />}>
         <ZoroWorkoutScene
+          theme={validation.config}
+          derived={derived}
+          className={props.className}
+          label={props.label}
+          frozen={props.frozen}
+          reducedMotion={reduced}
+        />
+      </SceneBoundary>
+    );
+  }
+
+  if (validation.config.meta.renderer === "pixel-monarch") {
+    return (
+      <SceneBoundary resetKey={props.config} fallback={<SceneInner {...props} config={fallbackTheme()} />}>
+        <ShadowMonarchScene
           theme={validation.config}
           derived={derived}
           className={props.className}

@@ -13,6 +13,7 @@ const THEMES = [
   { id: "constellation", name: "Constellation", config: themes.constellation },
   { id: "naruto-pain", name: "Naruto vs Pain", config: themes["naruto-pain"] },
   { id: "zoro-workout", name: "Zoro's Workout", config: themes["zoro-workout"] },
+  { id: "shadow-monarch", name: "Shadow Monarch", config: themes["shadow-monarch"] },
 ] as const;
 type ThemeId = (typeof THEMES)[number]["id"];
 

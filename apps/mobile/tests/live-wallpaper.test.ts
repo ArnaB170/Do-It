@@ -76,6 +76,10 @@ describe("live wallpaper state", () => {
     const zoro = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "zoro-workout" }, now));
     expect(zoro.themeId).toBe("zoro-workout");
     expect(zoro.background).toBe("#121a21");
+
+    const monarch = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "shadow-monarch" }, now));
+    expect(monarch.themeId).toBe("shadow-monarch");
+    expect(monarch.background).toBe("#07070e");
   });
 
   it("tracks visual scene signature across step completion, weights, and theme", () => {

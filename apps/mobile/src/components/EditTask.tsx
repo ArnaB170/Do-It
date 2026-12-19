@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { updateTask, type TaskBase, type TaskPatch, type ThemeId } from "@do-it/data";
 import { supabase } from "@/lib/supabase";
 import { useToast } from "@/lib/toast";
 import { THEME_CHOICES } from "@/lib/format";
+import { refreshThemeCatalog, useThemeCatalog } from "@/lib/theme-catalog";
+import { mergeThemeChoices } from "@/lib/theme-catalog-plan";
 import { Button, Card, Field } from "@/components/ui";
 import { DeadlinePicker } from "@/components/DeadlinePicker";
 import { colors, font, radius, space } from "@/lib/theme";
@@ -15,6 +17,9 @@ export function EditTask({ task, onSaved, onCancel }: { task: TaskBase; onSaved:
   const [deadline, setDeadline] = useState(() => new Date(task.deadlineEnd));
   const [themeId, setThemeId] = useState<ThemeId>(task.themeId);
   const [saving, setSaving] = useState(false);
+  const remoteThemes = useThemeCatalog();
+  const themeChoices = useMemo(() => mergeThemeChoices(THEME_CHOICES, remoteThemes), [remoteThemes]);
+  useEffect(() => { void refreshThemeCatalog(); }, []);
 
   async function save() {
     if (!title.trim()) return toast.error("Give the task a title.");
@@ -38,7 +43,7 @@ export function EditTask({ task, onSaved, onCancel }: { task: TaskBase; onSaved:
       <Field label="Title" value={title} onChangeText={setTitle} maxLength={120} returnKeyType="done" />
       <DeadlinePicker value={deadline} onChange={setDeadline} />
       <View style={styles.chips} accessibilityRole="radiogroup">
-        {THEME_CHOICES.map((t) => (
+        {themeChoices.map((t) => (
           <Pressable key={t.id} onPress={() => setThemeId(t.id)} accessibilityRole="radio" accessibilityState={{ selected: t.id === themeId }} style={[styles.chip, t.id === themeId && styles.chipActive]}>
             <Text style={styles.chipText}>{t.name}</Text>
           </Pressable>
