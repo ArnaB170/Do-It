@@ -5,6 +5,7 @@ import {
   isLiveWallpaperActive,
   isLiveWallpaperSupported,
   openLiveWallpaperPickerAsync,
+  saveLiveSceneFramesAsync,
   saveLiveSceneImageAsync,
   saveLiveStateAsync,
 } from "../../modules/doit-wallpaper";
@@ -58,6 +59,25 @@ export async function savePinnedLiveScenePng(taskId: string, base64Png: string):
     return await saveLiveSceneImageAsync(file.uri, taskId);
   } finally {
     removeFile(file.uri);
+  }
+}
+
+export async function savePinnedLiveSceneFrames(
+  taskId: string,
+  base64Frames: string[],
+  fps: number,
+  pixel: boolean,
+): Promise<boolean> {
+  if (!isLiveWallpaperSupported() || base64Frames.length === 0) return false;
+  const uris: string[] = [];
+  try {
+    for (const b64 of base64Frames) {
+      const f = await writePng(b64);
+      uris.push(f.uri);
+    }
+    return await saveLiveSceneFramesAsync(uris, taskId, fps, pixel);
+  } finally {
+    for (const u of uris) removeFile(u);
   }
 }
 

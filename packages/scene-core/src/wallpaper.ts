@@ -11,6 +11,9 @@ import { parseJsonMessage, sceneFromJson, type SceneMessage, type SceneMessageIn
 
 export const WALLPAPER_EXPORT = "export";
 export const WALLPAPER_EXPORT_SCENE = "export-scene";
+export const WALLPAPER_EXPORT_SCENE_FRAMES = "export-scene-frames";
+/** Maximum number of animated frames accepted for remote live-wallpaper loops. */
+export const WALLPAPER_MAX_FRAMES = 16;
 /** Longest side the page will draw; bigger requests are scaled down keeping the aspect ratio. */
 export const WALLPAPER_MAX_SIDE = 4096;
 export const WALLPAPER_MIN_SIDE = 320;
@@ -55,15 +58,28 @@ export function encodeWallpaperScene(msg: Omit<SceneMessageInput, "type"> & { wi
 
 export type WallpaperResult =
   | { type: "wallpaper"; png: string; width: number; height: number }
+  | { type: "wallpaper-frames"; frames: string[]; fps: number; pixel: boolean; width: number; height: number }
   | { type: "wallpaper-error"; message: string };
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 /** 60 MB of base64: far above a 4096-px PNG, but bounded. */
 const MAX_PNG_CHARS = 60_000_000;
 
+function isValidPngBase64(png: unknown): png is string {
+  // PNG files start with \x89PNG, which is "iVBORw0KGgo" in base64.
+  return (
+    typeof png === "string" &&
+    png.length >= 100 &&
+    png.length <= MAX_PNG_CHARS &&
+    png.startsWith("iVBORw0KGgo") &&
+    png.length % 4 === 0 &&
+    BASE64.test(png.slice(-64))
+  );
+}
+
 /** Host side: validates what the page sent back. */
 export function parseWallpaperResult(raw: unknown): WallpaperResult | null {
-  if (typeof raw !== "string" || raw.length > MAX_PNG_CHARS + 1_000) return null;
+  if (typeof raw !== "string" || raw.length > MAX_PNG_CHARS + 4_000) return null;
   let json: unknown;
   try { json = JSON.parse(raw); } catch { return null; }
   if (!json || typeof json !== "object") return null;
@@ -71,14 +87,27 @@ export function parseWallpaperResult(raw: unknown): WallpaperResult | null {
   if (o.type === "wallpaper-error") {
     return { type: "wallpaper-error", message: typeof o.message === "string" ? o.message.slice(0, 200) : "Could not create the image." };
   }
-  if (o.type !== "wallpaper" || typeof o.png !== "string") return null;
-  const png = o.png;
-  // PNG files start with \x89PNG, which is "iVBORw0KGgo" in base64.
-  if (png.length < 100 || png.length > MAX_PNG_CHARS || !png.startsWith("iVBORw0KGgo") || png.length % 4 !== 0 || !BASE64.test(png.slice(-64))) return null;
+  if (o.type === "wallpaper-frames") {
+    if (!Array.isArray(o.frames) || o.frames.length < 1 || o.frames.length > WALLPAPER_MAX_FRAMES) return null;
+    let totalChars = 0;
+    const frames: string[] = [];
+    for (const f of o.frames) {
+      if (!isValidPngBase64(f)) return null;
+      totalChars += f.length;
+      if (totalChars > MAX_PNG_CHARS) return null;
+      frames.push(f);
+    }
+    const fps = intIn(o.fps, 1, 24);
+    const width = intIn(o.width, 1, WALLPAPER_MAX_SIDE);
+    const height = intIn(o.height, 1, WALLPAPER_MAX_SIDE);
+    if (fps === null || width === null || height === null) return null;
+    return { type: "wallpaper-frames", frames, fps, pixel: o.pixel === true, width, height };
+  }
+  if (o.type !== "wallpaper" || !isValidPngBase64(o.png)) return null;
   const width = intIn(o.width, 1, WALLPAPER_MAX_SIDE);
   const height = intIn(o.height, 1, WALLPAPER_MAX_SIDE);
   if (width === null || height === null) return null;
-  return { type: "wallpaper", png, width, height };
+  return { type: "wallpaper", png: o.png, width, height };
 }
 
 /* Layout -------------------------------------------------------------- */

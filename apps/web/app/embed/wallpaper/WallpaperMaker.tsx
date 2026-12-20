@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, WALLPAPER_MAX_SIDE, parseWallpaperScene, solidPaint, validateTheme, wallpaperLayout,
+  EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, WALLPAPER_EXPORT_SCENE_FRAMES, WALLPAPER_MAX_SIDE, parseWallpaperScene, solidPaint, validateTheme, wallpaperLayout,
   type WallpaperScene,
 } from "@do-it/scene-core";
 import { themes } from "@do-it/themes";
@@ -74,6 +74,7 @@ async function loadFonts(family: string) {
  */
 export function WallpaperMaker() {
   const [scene, setScene] = useState<WallpaperScene | null>(null);
+  const [liveMode, setLiveMode] = useState(false);
   const sceneRef = useRef<WallpaperScene | null>(null);
   const shownAt = useRef(0);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -87,7 +88,7 @@ export function WallpaperMaker() {
   const dpr = typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1);
 
   useEffect(() => {
-    const exportPng = async (mode: "full" | "scene") => {
+    const exportPng = async (mode: "full" | "scene" | "scene-frames") => {
       if (busy.current) return;
       busy.current = true;
       try {
@@ -100,7 +101,8 @@ export function WallpaperMaker() {
           return el && el.dataset.shown === String(shownAt.current) && (el.querySelector("svg") || el.querySelector("canvas[data-pixel-scene]")) ? el : null;
         }, WAIT_MS);
         if (!box) throw new Error("The scene did not render.");
-        const wait = shownAt.current + SETTLE_MS - Date.now();
+        const settleMs = mode === "scene-frames" ? 450 : SETTLE_MS;
+        const wait = shownAt.current + settleMs - Date.now();
         if (wait > 0) await sleep(wait);
         const pixelCanvas = box.querySelector<HTMLCanvasElement>("canvas[data-pixel-scene]");
         const svg = box.querySelector("svg");
@@ -109,10 +111,39 @@ export function WallpaperMaker() {
         const t = validateTheme(themeFor(s.themeId)).config;
         const aspect = t.meta.viewBox[0] / t.meta.viewBox[1];
         const background = solidPaint(t.meta.background, t.meta.palette);
+
+        if (mode === "scene-frames" && pixelCanvas && pixelCanvas.width > 0 && pixelCanvas.height > 0) {
+          const frameW = pixelCanvas.width;
+          const frameH = pixelCanvas.height;
+          const tmp = document.createElement("canvas");
+          tmp.width = frameW;
+          tmp.height = frameH;
+          const tctx = tmp.getContext("2d");
+          if (!tctx) throw new Error("Canvas is not available.");
+          tctx.imageSmoothingEnabled = false;
+          const frames: string[] = [];
+          const FRAME_COUNT = 12;
+          for (let i = 0; i < FRAME_COUNT; i++) {
+            tctx.clearRect(0, 0, frameW, frameH);
+            tctx.drawImage(pixelCanvas, 0, 0, frameW, frameH);
+            const url = tmp.toDataURL("image/png");
+            const b64 = url.slice(url.indexOf(",") + 1);
+            if (b64.length >= 100 && b64.startsWith("iVBORw0KGgo")) {
+              frames.push(b64);
+            }
+            if (i < FRAME_COUNT - 1) await sleep(110);
+          }
+          tmp.width = tmp.height = 0;
+          if (frames.length > 0) {
+            send(JSON.stringify({ type: "wallpaper-frames", frames, fps: 9, pixel: true, width: frameW, height: frameH }));
+            return;
+          }
+        }
+
         const canvas = document.createElement("canvas");
         let outW = s.width;
         let outH = s.height;
-        if (mode === "scene") {
+        if (mode === "scene" || mode === "scene-frames") {
           outW = s.width;
           outH = Math.max(1, Math.min(WALLPAPER_MAX_SIDE, Math.round(s.width / aspect)));
           const image = pixelCanvas ?? await rasterizeSvg(svg!, outW, outH);
@@ -141,14 +172,16 @@ export function WallpaperMaker() {
       } catch (e) {
         send(JSON.stringify({ type: "wallpaper-error", message: e instanceof Error ? e.message : "Could not create the image." }));
       } finally {
+        setLiveMode(false);
         busy.current = false;
       }
     };
 
     const onMessage = (event: Event) => {
       const data = (event as MessageEvent).data;
-      if (data === WALLPAPER_EXPORT) { void exportPng("full"); return; }
-      if (data === WALLPAPER_EXPORT_SCENE) { void exportPng("scene"); return; }
+      if (data === WALLPAPER_EXPORT) { setLiveMode(false); void exportPng("full"); return; }
+      if (data === WALLPAPER_EXPORT_SCENE) { setLiveMode(false); void exportPng("scene"); return; }
+      if (data === WALLPAPER_EXPORT_SCENE_FRAMES) { setLiveMode(true); void exportPng("scene-frames"); return; }
       const msg = parseWallpaperScene(data);
       if (!msg) return; // not ours, or malformed: ignore
       sceneRef.current = msg;
@@ -177,7 +210,7 @@ export function WallpaperMaker() {
             deadline={scene.deadline}
             now={scene.now ?? new Date(shownAt.current)}
             title={scene.title}
-            frozen
+            frozen={!liveMode}
           />
         </div>
       )}

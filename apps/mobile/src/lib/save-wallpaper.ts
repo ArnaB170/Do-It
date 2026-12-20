@@ -13,8 +13,10 @@ export type SaveOutcome =
   | { kind: "denied"; canAskAgain: boolean; fileUri: string }
   | { kind: "failed"; message: string };
 
+let fileSeq = 0;
+
 export async function writePng(base64: string): Promise<File> {
-  const file = new File(Paths.cache, `do-it-wallpaper-${Date.now()}.png`);
+  const file = new File(Paths.cache, `do-it-wallpaper-${Date.now()}-${++fileSeq}.png`);
   await file.write(base64, { encoding: "base64" });
   return file;
 }

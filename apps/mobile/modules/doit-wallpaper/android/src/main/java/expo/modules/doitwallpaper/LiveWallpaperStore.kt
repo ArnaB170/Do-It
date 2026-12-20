@@ -32,7 +32,14 @@ data class LiveTaskState(
   val calmMode: Boolean = false,
   val gentleOverdue: Boolean = true,
   val hideTimer: Boolean = false,
-  val lockScreenOnly: Boolean = false
+  val lockScreenOnly: Boolean = false,
+  val accentColors: List<String> = emptyList()
+)
+
+data class LiveSceneFrames(
+  val files: List<File>,
+  val fps: Float,
+  val pixel: Boolean
 )
 
 data class LiveDerived(
@@ -70,6 +77,9 @@ object LiveWallpaperStore {
   private const val STATE_FILE = "state.json"
   private const val SCENE_FILE = "scene.png"
   private const val SCENE_TASK_FILE = "scene_task.txt"
+  private const val FRAMES_DIR = "frames"
+  private const val FRAMES_META_FILE = "meta.json"
+  private const val MAX_SCENE_FRAMES = 16
 
   private val version = AtomicLong(1L)
   private val listeners = CopyOnWriteArraySet<() -> Unit>()
@@ -111,6 +121,11 @@ object LiveWallpaperStore {
     return if (f.isFile) f.lastModified() else 0L
   }
 
+  fun sceneFramesLastModified(context: Context): Long {
+    val f = File(File(storeDir(context), FRAMES_DIR), FRAMES_META_FILE)
+    return if (f.isFile) f.lastModified() else 0L
+  }
+
   fun saveState(context: Context, rawJson: String) {
     if (rawJson.length > MAX_JSON_CHARS) {
       throw WallpaperFileException("Live wallpaper state payload is too large.")
@@ -126,6 +141,7 @@ object LiveWallpaperStore {
       if (existingTaskId != null && existingTaskId != parsed.taskId) {
         File(dir, SCENE_FILE).delete()
         sceneTaskFile.delete()
+        clearFramesUnsafe(dir)
       }
     }
     notifyChanged()
@@ -168,10 +184,117 @@ object LiveWallpaperStore {
         tmp.delete()
       }
       writeTextAtomic(File(dir, SCENE_TASK_FILE), taskId)
+      clearFramesUnsafe(dir)
       saved = true
     }
     if (saved) notifyChanged()
     return saved
+  }
+
+  fun saveSceneFrames(
+    context: Context,
+    cacheFiles: List<File>,
+    taskId: String,
+    fps: Int,
+    pixel: Boolean
+  ): Boolean {
+    if (taskId.isBlank() || cacheFiles.isEmpty()) return false
+    var saved = false
+    synchronized(ioLock) {
+      val pinnedId = loadStateUnsafe(context)?.taskId ?: return false
+      if (pinnedId != taskId) return false
+      val dir = storeDir(context)
+      val fDir = File(dir, FRAMES_DIR)
+      if (!fDir.exists()) fDir.mkdirs()
+
+      val count = min(cacheFiles.size, MAX_SCENE_FRAMES)
+      for (i in 0 until count) {
+        val src = cacheFiles[i]
+        val name = "f_${i.toString().padStart(2, '0')}.png"
+        val dest = File(fDir, name)
+        val tmp = File(fDir, "$name.tmp")
+        FileInputStream(src).use { input ->
+          FileOutputStream(tmp).use { output ->
+            input.copyTo(output)
+            output.fd.sync()
+          }
+        }
+        if (!tmp.renameTo(dest)) {
+          tmp.copyTo(dest, overwrite = true)
+          tmp.delete()
+        }
+      }
+      // Remove any leftover frames from a previously longer loop.
+      fDir.listFiles()?.forEach { child ->
+        val m = Regex("^f_(\\d+)\\.png$").find(child.name)
+        if (m != null) {
+          val idx = m.groupValues[1].toIntOrNull() ?: MAX_SCENE_FRAMES
+          if (idx >= count) child.delete()
+        }
+      }
+
+      val meta = JSONObject().apply {
+        put("taskId", taskId)
+        put("count", count)
+        put("fps", fps.coerceIn(1, 24))
+        put("pixel", pixel)
+      }
+      writeTextAtomic(File(fDir, FRAMES_META_FILE), meta.toString())
+
+      // Mirror frame 0 into scene.png so blurred backdrop & fallback stay in sync.
+      val firstFrame = File(fDir, "f_00.png")
+      if (firstFrame.isFile) {
+        val sceneDest = File(dir, SCENE_FILE)
+        val sceneTmp = File(dir, "$SCENE_FILE.tmp")
+        FileInputStream(firstFrame).use { input ->
+          FileOutputStream(sceneTmp).use { output ->
+            input.copyTo(output)
+            output.fd.sync()
+          }
+        }
+        if (!sceneTmp.renameTo(sceneDest)) {
+          sceneTmp.copyTo(sceneDest, overwrite = true)
+          sceneTmp.delete()
+        }
+        writeTextAtomic(File(dir, SCENE_TASK_FILE), taskId)
+      }
+      saved = true
+    }
+    if (saved) notifyChanged()
+    return saved
+  }
+
+  fun getSceneFrames(context: Context, expectedTaskId: String): LiveSceneFrames? {
+    if (expectedTaskId.isBlank()) return null
+    synchronized(ioLock) {
+      val fDir = File(storeDir(context), FRAMES_DIR)
+      val metaFile = File(fDir, FRAMES_META_FILE)
+      if (!metaFile.isFile) return null
+      return try {
+        val obj = JSONObject(metaFile.readText(Charsets.UTF_8))
+        if (obj.optString("taskId", "") != expectedTaskId) return null
+        val count = obj.optInt("count", 0).coerceIn(0, MAX_SCENE_FRAMES)
+        if (count <= 0) return null
+        val fps = obj.optDouble("fps", 9.0).toFloat().coerceIn(1f, 24f)
+        val pixel = obj.optBoolean("pixel", true)
+        val files = ArrayList<File>(count)
+        for (i in 0 until count) {
+          val f = File(fDir, "f_${i.toString().padStart(2, '0')}.png")
+          if (!f.isFile) return null
+          files.add(f)
+        }
+        LiveSceneFrames(files = files, fps = fps, pixel = pixel)
+      } catch (_: Throwable) {
+        null
+      }
+    }
+  }
+
+  private fun clearFramesUnsafe(dir: File) {
+    val fDir = File(dir, FRAMES_DIR)
+    if (!fDir.exists()) return
+    fDir.listFiles()?.forEach { it.delete() }
+    fDir.delete()
   }
 
   fun updateDisplayPrefs(
@@ -221,6 +344,7 @@ object LiveWallpaperStore {
       File(dir, STATE_FILE).delete()
       File(dir, SCENE_FILE).delete()
       File(dir, SCENE_TASK_FILE).delete()
+      clearFramesUnsafe(dir)
     }
     notifyChanged()
   }
@@ -275,6 +399,15 @@ object LiveWallpaperStore {
       val gentleOverdue = obj.optBoolean("gentleOverdue", true)
       val hideTimer = obj.optBoolean("hideTimer", false)
       val lockScreenOnly = obj.optBoolean("lockScreenOnly", false)
+      val colorsArr = obj.optJSONArray("accentColors")
+      val accentColors = ArrayList<String>(3)
+      if (colorsArr != null) {
+        val hexRe = Regex("^#[0-9a-fA-F]{3,8}$")
+        for (i in 0 until min(colorsArr.length(), 3)) {
+          val c = colorsArr.optString(i, "").trim()
+          if (hexRe.matches(c)) accentColors.add(c)
+        }
+      }
       LiveTaskState(
         taskId = taskId,
         title = title.ifEmpty { "Untitled task" },
@@ -287,7 +420,8 @@ object LiveWallpaperStore {
         calmMode = calmMode,
         gentleOverdue = gentleOverdue,
         hideTimer = hideTimer,
-        lockScreenOnly = lockScreenOnly
+        lockScreenOnly = lockScreenOnly,
+        accentColors = accentColors
       )
     } catch (_: Throwable) {
       null

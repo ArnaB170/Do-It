@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   encodeSceneMessage, encodeWallpaperScene, parseSceneMessage, parseWallpaperResult, parseWallpaperScene,
-  pickWallpaperSteps, wallpaperLayout, WALLPAPER_EXPORT_SCENE, WALLPAPER_MAX_SIDE,
+  pickWallpaperSteps, wallpaperLayout, WALLPAPER_EXPORT_SCENE, WALLPAPER_EXPORT_SCENE_FRAMES, WALLPAPER_MAX_SIDE,
 } from "../src";
 
 const base = {
@@ -48,6 +48,20 @@ describe("parseWallpaperResult", () => {
       JSON.stringify({ type: "wallpaper", png: png.slice(0, -1) + "!", width: 1080, height: 2400 }),
       JSON.stringify({ type: "wallpaper", png, width: 99999, height: 2400 }),
       JSON.stringify({ type: "wallpaper", png: "iVBORw0KGgo=", width: 10, height: 10 }),
+    ]) expect(parseWallpaperResult(bad)).toBeNull();
+  });
+  it("accepts valid wallpaper-frames loops and rejects malformed ones", () => {
+    expect(WALLPAPER_EXPORT_SCENE_FRAMES).toBe("export-scene-frames");
+    const ok = parseWallpaperResult(
+      JSON.stringify({ type: "wallpaper-frames", frames: [png, png], fps: 9, pixel: true, width: 300, height: 200 }),
+    );
+    expect(ok).toEqual({ type: "wallpaper-frames", frames: [png, png], fps: 9, pixel: true, width: 300, height: 200 });
+    for (const bad of [
+      JSON.stringify({ type: "wallpaper-frames", frames: [], fps: 9, pixel: true, width: 300, height: 200 }),
+      JSON.stringify({ type: "wallpaper-frames", frames: Array(17).fill(png), fps: 9, pixel: true, width: 300, height: 200 }),
+      JSON.stringify({ type: "wallpaper-frames", frames: ["not-a-png"], fps: 9, pixel: true, width: 300, height: 200 }),
+      JSON.stringify({ type: "wallpaper-frames", frames: [png], fps: 0, pixel: true, width: 300, height: 200 }),
+      JSON.stringify({ type: "wallpaper-frames", frames: [png], fps: 30, pixel: true, width: 300, height: 200 }),
     ]) expect(parseWallpaperResult(bad)).toBeNull();
   });
 });

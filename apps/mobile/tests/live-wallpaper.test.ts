@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { registerRemoteThemeIds } from "@do-it/data";
 import { parseWallpaperScene } from "@do-it/scene-core";
 import {
   encodeLiveWallpaperState,
   LIVE_SCENE_SIZE,
   liveSceneMessage,
   liveSceneSignature,
+  shouldCaptureAnimatedLiveScene,
   themeBackground,
   type LiveWallpaperTaskInput,
 } from "../src/lib/live-wallpaper-state";
+import { setThemeCatalogEntries } from "../src/lib/theme-catalog-plan";
 
 const baseTask: LiveWallpaperTaskInput = {
   id: "task-123",
@@ -108,5 +111,31 @@ describe("live wallpaper state", () => {
       themeId: "potion-jar",
       title: "Ship live wallpaper",
     });
+  });
+
+  it("enables animated frame-loop capture and accentColors for remote themes", () => {
+    expect(shouldCaptureAnimatedLiveScene("shadow-monarch")).toBe(false);
+    expect(shouldCaptureAnimatedLiveScene("zoro-workout")).toBe(false);
+    expect(shouldCaptureAnimatedLiveScene("naruto-pain")).toBe(false);
+    expect(shouldCaptureAnimatedLiveScene("bonsai")).toBe(false);
+
+    registerRemoteThemeIds(["gojo-domain"]);
+    setThemeCatalogEntries([
+      {
+        id: "gojo-domain",
+        name: "Gojo Domain",
+        background: "#05070e",
+        aspect: 1.5,
+        colors: ["#55d8ff", "#9d4edd", "#ffffff"],
+      },
+    ]);
+    expect(shouldCaptureAnimatedLiveScene("gojo-domain")).toBe(true);
+    const encoded = JSON.parse(
+      encodeLiveWallpaperState({ ...baseTask, themeId: "gojo-domain" }, new Date("2026-12-14T10:00:00Z")),
+    );
+    expect(encoded.themeId).toBe("gojo-domain");
+    expect(encoded.background).toBe("#05070e");
+    expect(encoded.accentColors).toEqual(["#55d8ff", "#9d4edd", "#ffffff"]);
+    setThemeCatalogEntries([]);
   });
 });

@@ -7,6 +7,21 @@ import { wallpaperMessage, type WallpaperTask } from "./wallpaper-request";
 
 export const LIVE_SCENE_SIZE = { width: 960, height: 640, safeTop: 0 } as const;
 
+const NATIVE_BUILT_IN_THEMES = new Set<string>([
+  "bonsai",
+  "night-skyline",
+  "potion-jar",
+  "constellation",
+  "naruto-pain",
+  "zoro-workout",
+  "shadow-monarch",
+]);
+
+/** Returns true for future remote web-deployed themes so they animate on the lock screen via frame-loop capture with no APK rebuild. */
+export function shouldCaptureAnimatedLiveScene(themeId: string): boolean {
+  return isThemeId(themeId) && !NATIVE_BUILT_IN_THEMES.has(themeId);
+}
+
 export interface LiveWallpaperTaskInput extends WallpaperTask {
   id: string;
 }
@@ -27,6 +42,9 @@ export function encodeLiveWallpaperState(task: LiveWallpaperTaskInput, now: Date
   const themeId = isThemeId(task.themeId) ? task.themeId : "bonsai";
   const startMs = new Date(task.deadlineStart).getTime();
   const endMs = new Date(task.deadlineEnd).getTime();
+  const remoteColors = !NATIVE_BUILT_IN_THEMES.has(themeId)
+    ? getThemeCatalogEntry(themeId)?.colors?.filter((c) => /^#[0-9a-f]{3,8}$/i.test(c)).slice(0, 3)
+    : undefined;
   return JSON.stringify({
     taskId: task.id,
     title: task.title.trim() || "Untitled task",
@@ -45,6 +63,7 @@ export function encodeLiveWallpaperState(task: LiveWallpaperTaskInput, now: Date
     gentleOverdue: !!displayPrefs.gentleOverdue,
     hideTimer: !!displayPrefs.hideTimer,
     lockScreenOnly: displayPrefs.liveWallpaperScope === "lock",
+    ...(remoteColors && remoteColors.length > 0 ? { accentColors: remoteColors } : {}),
   });
 }
 

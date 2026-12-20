@@ -42,9 +42,13 @@ private data class RenderSnapshot(
   val version: Long,
   val fileLastModified: Long,
   val sceneLastModified: Long,
+  val framesLastModified: Long,
   val state: LiveTaskState?,
   val sceneBitmap: Bitmap?,
-  val blurredBackdrop: Bitmap?
+  val blurredBackdrop: Bitmap?,
+  val sceneFrames: List<Bitmap>?,
+  val sceneFramesFps: Float,
+  val sceneFramesPixel: Boolean
 )
 
 private data class AmbientParticle(
@@ -89,7 +93,7 @@ class DoitLiveWallpaperService : WallpaperService() {
     @Volatile
     private var heightPx = 0
     @Volatile
-    private var snapshot = RenderSnapshot(0L, 0L, 0L, null, null, null)
+    private var snapshot = RenderSnapshot(0L, 0L, 0L, 0L, null, null, null, null, 9f, true)
 
     private var loadingQueued = false
     private val startMs = SystemClock.uptimeMillis()
@@ -109,6 +113,7 @@ class DoitLiveWallpaperService : WallpaperService() {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val pixelBitmapPaint = Paint().apply { isAntiAlias = false; isFilterBitmap = false }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -254,9 +259,10 @@ class DoitLiveWallpaperService : WallpaperService() {
         lastAnimUptimeMs = lastLockCheckMs
         val currentMod = LiveWallpaperStore.stateFileLastModified(applicationContext)
         val currentSceneMod = LiveWallpaperStore.sceneFileLastModified(applicationContext)
+        val currentFramesMod = LiveWallpaperStore.sceneFramesLastModified(applicationContext)
         val currentVer = LiveWallpaperStore.getVersion()
         val snap = snapshot
-        if (snap.version != currentVer || snap.fileLastModified != currentMod || snap.sceneLastModified != currentSceneMod) {
+        if (snap.version != currentVer || snap.fileLastModified != currentMod || snap.sceneLastModified != currentSceneMod || snap.framesLastModified != currentFramesMod) {
           requestReload(force = true)
         }
         drawFrame()
@@ -352,15 +358,36 @@ class DoitLiveWallpaperService : WallpaperService() {
             val ver = LiveWallpaperStore.getVersion()
             val mod = LiveWallpaperStore.stateFileLastModified(applicationContext)
             val sceneMod = LiveWallpaperStore.sceneFileLastModified(applicationContext)
+            val framesMod = LiveWallpaperStore.sceneFramesLastModified(applicationContext)
             val state = LiveWallpaperStore.loadState(applicationContext)
             var sceneBitmap: Bitmap? = null
             var blurred: Bitmap? = null
+            var sceneFrames: List<Bitmap>? = null
+            var sceneFramesFps = 9f
+            var sceneFramesPixel = true
             if (state != null) {
-              val sceneFile = LiveWallpaperStore.getSceneImageFile(applicationContext, state.taskId)
-              if (sceneFile != null && sceneFile.isFile) {
-                sceneBitmap = decodeBoundedBitmap(sceneFile.absolutePath, 1440)
-                if (sceneBitmap != null) {
-                  blurred = makeBlurredBackdrop(sceneBitmap)
+              val storedFrames = LiveWallpaperStore.getSceneFrames(applicationContext, state.taskId)
+              if (storedFrames != null && storedFrames.files.isNotEmpty()) {
+                val decoded = ArrayList<Bitmap>(storedFrames.files.size)
+                for (f in storedFrames.files) {
+                  val bmp = decodeBoundedBitmap(f.absolutePath, 640)
+                  if (bmp != null) decoded.add(bmp)
+                }
+                if (decoded.isNotEmpty()) {
+                  sceneFrames = decoded
+                  sceneFramesFps = storedFrames.fps
+                  sceneFramesPixel = storedFrames.pixel
+                  sceneBitmap = decoded[0]
+                  blurred = makeBlurredBackdrop(decoded[0])
+                }
+              }
+              if (sceneBitmap == null) {
+                val sceneFile = LiveWallpaperStore.getSceneImageFile(applicationContext, state.taskId)
+                if (sceneFile != null && sceneFile.isFile) {
+                  sceneBitmap = decodeBoundedBitmap(sceneFile.absolutePath, 1440)
+                  if (sceneBitmap != null) {
+                    blurred = makeBlurredBackdrop(sceneBitmap)
+                  }
                 }
               }
             }
@@ -368,9 +395,13 @@ class DoitLiveWallpaperService : WallpaperService() {
               version = ver,
               fileLastModified = mod,
               sceneLastModified = sceneMod,
+              framesLastModified = framesMod,
               state = state,
               sceneBitmap = sceneBitmap,
-              blurredBackdrop = blurred
+              blurredBackdrop = blurred,
+              sceneFrames = sceneFrames,
+              sceneFramesFps = sceneFramesFps,
+              sceneFramesPixel = sceneFramesPixel
             )
             if (!destroyed.get() && visible && surfaceReady) {
               mainHandler.post {
@@ -420,15 +451,22 @@ class DoitLiveWallpaperService : WallpaperService() {
       }
     }
 
-    private fun getPalette(themeId: String): IntArray {
-      if (themeId != cachedPaletteThemeId) {
-        cachedPaletteThemeId = themeId
-        cachedPalette = particlePalette(themeId)
+    private fun getPalette(themeId: String, accentColors: List<String> = emptyList()): IntArray {
+      val key = if (accentColors.isEmpty()) themeId else "$themeId|${accentColors.joinToString(",")}"
+      if (key != cachedPaletteThemeId) {
+        cachedPaletteThemeId = key
+        cachedPalette = if (accentColors.isNotEmpty()) {
+          accentColors.mapNotNull { hex ->
+            try { Color.parseColor(hex) } catch (_: Throwable) { null }
+          }.toIntArray().takeIf { it.isNotEmpty() } ?: particlePalette(themeId)
+        } else {
+          particlePalette(themeId)
+        }
       }
       return cachedPalette
     }
 
-    private fun drawBackdrop(canvas: Canvas, w: Float, h: Float, bgColor: Int, blurBmp: Bitmap?, themeId: String) {
+    private fun drawBackdrop(canvas: Canvas, w: Float, h: Float, bgColor: Int, blurBmp: Bitmap?, themeId: String, accentColors: List<String> = emptyList()) {
       canvas.drawColor(bgColor)
       if (blurBmp != null && blurBmp.width > 0 && blurBmp.height > 0) {
         val aspect = blurBmp.width.toFloat() / blurBmp.height.toFloat()
@@ -441,7 +479,7 @@ class DoitLiveWallpaperService : WallpaperService() {
         rectTmp.set((w - dw) / 2f, (h - dh) / 2f, (w + dw) / 2f, (h + dh) / 2f)
         canvas.drawBitmap(blurBmp, null, rectTmp, bitmapPaint)
       } else {
-        drawBackdropGlow(canvas, w, h, themeId)
+        drawBackdropGlow(canvas, w, h, themeId, accentColors)
       }
 
       if (cachedScrimShader == null || cachedScrimH != h) {
@@ -482,7 +520,7 @@ class DoitLiveWallpaperService : WallpaperService() {
         }
         if (!isDeviceLocked) {
           // Home screen unlocked: keep home wallpaper calm, dark, and distraction-free
-          drawBackdrop(canvas, w, h, bgColor, snap.blurredBackdrop, state.themeId)
+          drawBackdrop(canvas, w, h, bgColor, snap.blurredBackdrop, state.themeId, state.accentColors)
           return
         }
       }
@@ -531,8 +569,8 @@ class DoitLiveWallpaperService : WallpaperService() {
       }
 
       // 1. Backdrop + subtle floating particles behind the scene card
-      drawBackdrop(canvas, w, h, bgColor, snap.blurredBackdrop, state.themeId)
-      val palette = getPalette(state.themeId)
+      drawBackdrop(canvas, w, h, bgColor, snap.blurredBackdrop, state.themeId, state.accentColors)
+      val palette = getPalette(state.themeId, state.accentColors)
       if (!state.calmMode) {
         drawParticles(canvas, w, h, u, elapsedSec, palette)
       }
@@ -552,6 +590,10 @@ class DoitLiveWallpaperService : WallpaperService() {
         zoroWorkoutRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
       } else if (state.themeId == "shadow-monarch") {
         shadowMonarchRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
+      } else if (!snap.sceneFrames.isNullOrEmpty()) {
+        val frames = snap.sceneFrames
+        val idx = if (state.calmMode || frames.size == 1) 0 else positiveMod((elapsedSec * snap.sceneFramesFps).toFloat(), frames.size.toFloat()).toInt().coerceIn(0, frames.size - 1)
+        canvas.drawBitmap(frames[idx], null, sceneBounds, if (snap.sceneFramesPixel) pixelBitmapPaint else bitmapPaint)
       } else {
         if (sceneBmp != null && sceneBmp.width > 0 && sceneBmp.height > 0) {
           canvas.drawBitmap(sceneBmp, null, sceneBounds, bitmapPaint)
@@ -1079,8 +1121,8 @@ class DoitLiveWallpaperService : WallpaperService() {
       textPaint.textAlign = Paint.Align.LEFT
     }
 
-    private fun drawBackdropGlow(canvas: Canvas, w: Float, h: Float, themeId: String) {
-      val palette = getPalette(themeId)
+    private fun drawBackdropGlow(canvas: Canvas, w: Float, h: Float, themeId: String, accentColors: List<String> = emptyList()) {
+      val palette = getPalette(themeId, accentColors)
       val glow = palette.firstOrNull() ?: COLOR_ACCENT
       fillPaint.shader = RadialGradient(
         w * 0.5f, h * 0.36f, max(w, h) * 0.65f,

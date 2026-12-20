@@ -3,11 +3,11 @@ import { ActivityIndicator, Alert, AppState, Dimensions, Linking, Modal, Platfor
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
-import { EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, parseWallpaperResult } from "@do-it/scene-core";
+import { EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, WALLPAPER_EXPORT_SCENE_FRAMES, parseWallpaperResult } from "@do-it/scene-core";
 import { embedTarget } from "@/lib/embed-url";
 import { fromTarget, lockedWebViewProps } from "@/lib/locked-webview";
 import { wallpaperMessage, wallpaperSize } from "@/lib/wallpaper-request";
-import { liveSceneMessage, liveSceneSignature, type LiveWallpaperTaskInput } from "@/lib/live-wallpaper-state";
+import { liveSceneMessage, liveSceneSignature, shouldCaptureAnimatedLiveScene, type LiveWallpaperTaskInput } from "@/lib/live-wallpaper-state";
 import { updateFocusPrefs, useFocusPrefs } from "@/lib/preferences";
 import type { LiveWallpaperScope } from "@/lib/preferences-plan";
 import {
@@ -15,6 +15,7 @@ import {
   isLiveWallpaperSupported,
   openLiveWallpaperPicker,
   pinLiveWallpaperTask,
+  savePinnedLiveSceneFrames,
   savePinnedLiveScenePng,
   syncPinnedLiveWallpaperState,
   unpinLiveWallpaperTask,
@@ -27,7 +28,7 @@ import { colors, font, radius, space } from "@/lib/theme";
 
 const TARGET = embedTarget(process.env.EXPO_PUBLIC_WEB_URL);
 const TIMEOUT_MS = 30_000;
-const SCENE_TIMEOUT_MS = 8_000;
+const SCENE_TIMEOUT_MS = 15_000;
 
 type Phase = "idle" | "drawing" | "choose" | "choose-live" | "saving" | "pinning";
 
@@ -262,7 +263,7 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
     const res = parseWallpaperResult(data);
     if (!res) return;
     if (res.type === "wallpaper") void finish(res.png);
-    else void finish(null, res.message);
+    else if (res.type === "wallpaper-error") void finish(null, res.message);
   };
 
   const onSceneMessage = (e: WebViewMessageEvent) => {
@@ -270,14 +271,21 @@ export function WallpaperButton({ task, onError, onInfo }: { task: LiveWallpaper
     const data = e.nativeEvent.data;
     if (data === EMBED_READY) {
       sceneRef.current?.postMessage(liveSceneMessage(sceneJob.task, new Date()));
-      sceneRef.current?.postMessage(WALLPAPER_EXPORT_SCENE);
+      sceneRef.current?.postMessage(
+        shouldCaptureAnimatedLiveScene(sceneJob.task.themeId) ? WALLPAPER_EXPORT_SCENE_FRAMES : WALLPAPER_EXPORT_SCENE,
+      );
       return;
     }
     const res = parseWallpaperResult(data);
     if (!res) return;
     const jobTaskId = sceneJob.task.id;
     setSceneJob(null);
-    if (res.type === "wallpaper") {
+    if (res.type === "wallpaper-frames") {
+      savePinnedLiveSceneFrames(jobTaskId, res.frames, res.fps, res.pixel).catch(() => {}).finally(() => {
+        sceneResolveRef.current?.();
+        sceneResolveRef.current = null;
+      });
+    } else if (res.type === "wallpaper") {
       savePinnedLiveScenePng(jobTaskId, res.png).catch(() => {}).finally(() => {
         sceneResolveRef.current?.();
         sceneResolveRef.current = null;

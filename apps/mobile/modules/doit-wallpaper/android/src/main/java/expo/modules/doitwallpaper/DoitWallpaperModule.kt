@@ -102,6 +102,11 @@ class DoitWallpaperModule : Module() {
       LiveWallpaperStore.saveSceneImage(context, file, taskId)
     }
 
+    AsyncFunction("saveLiveSceneFramesAsync") { fileUris: List<String>, taskId: String, fps: Int, pixel: Boolean ->
+      val files = fileUris.map { resolveCacheFile(it) }
+      LiveWallpaperStore.saveSceneFrames(context, files, taskId, fps, pixel)
+    }
+
     AsyncFunction("clearLiveWallpaperAsync") {
       LiveWallpaperStore.clear(context)
       true
