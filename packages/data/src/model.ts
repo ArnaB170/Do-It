@@ -1,7 +1,7 @@
 /** Domain types, input validation and pure helpers (no I/O). */
 import type { Tables } from "./database.types";
 
-export const THEME_IDS = ["bonsai", "night-skyline", "potion-jar", "constellation", "naruto-pain", "zoro-workout", "shadow-monarch"] as const;
+export const THEME_IDS = ["bonsai", "night-skyline", "potion-jar", "constellation", "naruto-pain", "zoro-workout", "shadow-monarch", "lofi-desk"] as const;
 export type BuiltInThemeId = (typeof THEME_IDS)[number];
 export type ThemeId = BuiltInThemeId | (string & {});
 

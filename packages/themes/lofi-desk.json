@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "meta": {
+    "name": "Lo-Fi Cat Desk",
+    "description": "16-bit cozy study body-doubling: an orange tabby naps on your closed notebook on a rainy night, wakes when your amber lamp clicks on, and keeps you company as pages stack, plants sprout, and rain clears into a golden sunrise.",
+    "palette": [
+      "#0b1021",
+      "#161b33",
+      "#25294a",
+      "#19131a",
+      "#3d2822",
+      "#6e4736",
+      "#f4b860",
+      "#ffdf9e",
+      "#e8834a",
+      "#f7c797",
+      "#4f9d69",
+      "#8fd18b",
+      "#9bb8ff",
+      "#ff9e7d",
+      "#f6ead7",
+      "#110d14"
+    ],
+    "background": "#0b1021",
+    "viewBox": [480, 320],
+    "seed": 64,
+    "renderer": "pixel-lofi"
+  },
+  "defs": {
+    "gradients": [],
+    "filters": []
+  },
+  "layers": [
+    {
+      "kind": "shape",
+      "id": "bg",
+      "nodes": [
+        {
+          "type": "rect",
+          "x": 0,
+          "y": 0,
+          "w": 480,
+          "h": 320,
+          "fill": "$0"
+        }
+      ]
+    }
+  ],
+  "onStepComplete": [],
+  "onStepUndo": [],
+  "milestones": [],
+  "finale": {
+    "duration": 2.5,
+    "effects": []
+  }
+}

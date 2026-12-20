@@ -15,6 +15,7 @@ const NATIVE_BUILT_IN_THEMES = new Set<string>([
   "naruto-pain",
   "zoro-workout",
   "shadow-monarch",
+  "lofi-desk",
 ]);
 
 /** Returns true for future remote web-deployed themes so they animate on the lock screen via frame-loop capture with no APK rebuild. */

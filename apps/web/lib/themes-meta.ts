@@ -16,6 +16,7 @@ export const THEME_META: Record<string, ThemeMetaEntry> = {
   "naruto-pain": { name: "Naruto vs Pain", blurb: "16-bit showdown: finish steps to hit Pain with Rasengan before time runs out.", colors: ["#f57c20", "#b81f2d", "#55d8ff"] },
   "zoro-workout": { name: "Zoro's Workout", blurb: "16-bit deck training: Zoro wakes up when you start and trains harder with every step.", colors: ["#2e8f42", "#ffd23f", "#1c2c3a"] },
   "shadow-monarch": { name: "Shadow Monarch", blurb: "16-bit dungeon raid: every completed step triggers ARISE to summon a shadow general until all five kneel.", colors: ["#07070e", "#9d4edd", "#3df2ff"] },
+  "lofi-desk": { name: "Lo-Fi Cat Desk", blurb: "16-bit study partner & sleepy ginger cat: lamp clicks on when you start, rain clears into stars, sunrise at 100%.", colors: ["#161b33", "#f4b860", "#e8834a"] },
 };
 
 export const THEME_OPTIONS = THEME_IDS.map((id) => ({ id, ...THEME_META[id] }));

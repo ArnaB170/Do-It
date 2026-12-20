@@ -107,6 +107,7 @@ class DoitLiveWallpaperService : WallpaperService() {
     private val pixelBattleRenderer = PixelBattleRenderer()
     private val zoroWorkoutRenderer = ZoroWorkoutRenderer()
     private val shadowMonarchRenderer = ShadowMonarchRenderer()
+    private val lofiDeskRenderer = LofiDeskRenderer()
     private val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     private val regularTypeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
 
@@ -164,8 +165,11 @@ class DoitLiveWallpaperService : WallpaperService() {
           Intent.ACTION_SCREEN_OFF -> true
           Intent.ACTION_USER_PRESENT -> checkDeviceLocked()
           Intent.ACTION_SCREEN_ON -> {
-            if (snapshot.state?.themeId == "shadow-monarch" && snapshot.state?.calmMode != true) {
-              shadowMonarchRenderer.onScreenWake()
+            if (snapshot.state?.calmMode != true) {
+              when (snapshot.state?.themeId) {
+                "shadow-monarch" -> shadowMonarchRenderer.onScreenWake()
+                "lofi-desk" -> lofiDeskRenderer.onScreenWake()
+              }
             }
             checkDeviceLocked()
           }
@@ -237,11 +241,14 @@ class DoitLiveWallpaperService : WallpaperService() {
     override fun onTouchEvent(event: MotionEvent?) {
       if (event?.action == MotionEvent.ACTION_DOWN) {
         val st = snapshot.state
-        if (st?.themeId == "shadow-monarch" && !st.calmMode && sceneBounds.width() > 0f && sceneBounds.height() > 0f) {
+        if (st != null && !st.calmMode && sceneBounds.width() > 0f && sceneBounds.height() > 0f) {
           val nx = (event.x - sceneBounds.left) / sceneBounds.width()
           val ny = (event.y - sceneBounds.top) / sceneBounds.height()
           if (nx in 0f..1f && ny in 0f..1f) {
-            shadowMonarchRenderer.onTouch(nx, ny)
+            when (st.themeId) {
+              "shadow-monarch" -> shadowMonarchRenderer.onTouch(nx, ny)
+              "lofi-desk" -> lofiDeskRenderer.onTap(nx, ny)
+            }
           }
         }
       }
@@ -251,8 +258,11 @@ class DoitLiveWallpaperService : WallpaperService() {
     override fun onVisibilityChanged(visible: Boolean) {
       this.visible = visible
       if (visible) {
-        if (snapshot.state?.themeId == "shadow-monarch" && snapshot.state?.calmMode != true) {
-          shadowMonarchRenderer.onScreenWake()
+        if (snapshot.state?.calmMode != true) {
+          when (snapshot.state?.themeId) {
+            "shadow-monarch" -> shadowMonarchRenderer.onScreenWake()
+            "lofi-desk" -> lofiDeskRenderer.onScreenWake()
+          }
         }
         isDeviceLocked = checkDeviceLocked()
         lastLockCheckMs = SystemClock.uptimeMillis()
@@ -590,6 +600,8 @@ class DoitLiveWallpaperService : WallpaperService() {
         zoroWorkoutRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
       } else if (state.themeId == "shadow-monarch") {
         shadowMonarchRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
+      } else if (state.themeId == "lofi-desk") {
+        lofiDeskRenderer.render(canvas, sceneBounds, state.taskId, d, dt, state.calmMode)
       } else if (!snap.sceneFrames.isNullOrEmpty()) {
         val frames = snap.sceneFrames
         val idx = if (state.calmMode || frames.size == 1) 0 else positiveMod((elapsedSec * snap.sceneFramesFps).toFloat(), frames.size.toFloat()).toInt().coerceIn(0, frames.size - 1)
@@ -1153,6 +1165,7 @@ class DoitLiveWallpaperService : WallpaperService() {
         "naruto-pain" -> "Naruto vs Pain"
         "zoro-workout" -> "Zoro's Workout"
         "shadow-monarch" -> "Shadow Monarch"
+        "lofi-desk" -> "Lo-Fi Cat Desk"
         else -> "Do-It"
       }
       textPaint.textAlign = Paint.Align.CENTER
@@ -1290,6 +1303,11 @@ class DoitLiveWallpaperService : WallpaperService() {
         Color.rgb(0x9d, 0x4e, 0xdd),
         Color.rgb(0x3d, 0xf2, 0xff),
         Color.rgb(0xe0, 0xaa, 0xff)
+      )
+      "lofi-desk" -> intArrayOf(
+        Color.rgb(0xf4, 0xb8, 0x60),
+        Color.rgb(0xe8, 0x83, 0x4a),
+        Color.rgb(0x9b, 0xb8, 0xff)
       )
       else -> intArrayOf(
         Color.rgb(0xd9, 0xb2, 0x6f),

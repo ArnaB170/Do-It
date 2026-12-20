@@ -83,6 +83,10 @@ describe("live wallpaper state", () => {
     const monarch = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "shadow-monarch" }, now));
     expect(monarch.themeId).toBe("shadow-monarch");
     expect(monarch.background).toBe("#07070e");
+
+    const lofi = JSON.parse(encodeLiveWallpaperState({ ...baseTask, themeId: "lofi-desk" }, now));
+    expect(lofi.themeId).toBe("lofi-desk");
+    expect(lofi.background).toBe("#0b1021");
   });
 
   it("tracks visual scene signature across step completion, weights, and theme", () => {
@@ -114,6 +118,7 @@ describe("live wallpaper state", () => {
   });
 
   it("enables animated frame-loop capture and accentColors for remote themes", () => {
+    expect(shouldCaptureAnimatedLiveScene("lofi-desk")).toBe(false);
     expect(shouldCaptureAnimatedLiveScene("shadow-monarch")).toBe(false);
     expect(shouldCaptureAnimatedLiveScene("zoro-workout")).toBe(false);
     expect(shouldCaptureAnimatedLiveScene("naruto-pain")).toBe(false);

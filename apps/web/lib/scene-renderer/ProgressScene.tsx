@@ -26,6 +26,7 @@ import { renderDefs, renderNodes, enterAttr, staticTransform, newBudget, HIDDEN,
 import { PixelBattleScene } from "./PixelBattleScene";
 import { ZoroWorkoutScene } from "./ZoroWorkoutScene";
 import { ShadowMonarchScene } from "./ShadowMonarchScene";
+import { LofiDeskScene } from "./LofiDeskScene";
 import { SceneRuntime } from "./runtime";
 import styles from "./ProgressScene.module.css";
 
@@ -91,6 +92,21 @@ export function ProgressScene(props: ProgressSceneProps) {
     return (
       <SceneBoundary resetKey={props.config} fallback={<SceneInner {...props} config={fallbackTheme()} />}>
         <ShadowMonarchScene
+          theme={validation.config}
+          derived={derived}
+          className={props.className}
+          label={props.label}
+          frozen={props.frozen}
+          reducedMotion={reduced}
+        />
+      </SceneBoundary>
+    );
+  }
+
+  if (validation.config.meta.renderer === "pixel-lofi") {
+    return (
+      <SceneBoundary resetKey={props.config} fallback={<SceneInner {...props} config={fallbackTheme()} />}>
+        <LofiDeskScene
           theme={validation.config}
           derived={derived}
           className={props.className}
