@@ -1,11 +1,13 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, WALLPAPER_EXPORT_SCENE_FRAMES, WALLPAPER_MAX_SIDE, parseWallpaperScene, solidPaint, validateTheme, wallpaperLayout,
+  EMBED_READY, WALLPAPER_EXPORT, WALLPAPER_EXPORT_SCENE, WALLPAPER_EXPORT_SCENE_FRAMES, WALLPAPER_MAX_SIDE, derive, parseWallpaperScene, solidPaint, validateTheme, wallpaperLayout,
   type WallpaperScene,
 } from "@do-it/scene-core";
 import { themes } from "@do-it/themes";
 import { ProgressScene } from "@/lib/scene-renderer";
+import { LOFI_H, LOFI_W, computeLofiStatus } from "@/lib/scene-renderer/lofi-desk-logic";
+import { renderLofiSeamlessLoopFrame } from "@/lib/scene-renderer/lofi-desk-render";
 import { composeSceneOnly, composeWallpaper } from "./compose";
 
 declare global {
@@ -112,6 +114,33 @@ export function WallpaperMaker() {
         const aspect = t.meta.viewBox[0] / t.meta.viewBox[1];
         const background = solidPaint(t.meta.background, t.meta.palette);
 
+        if (mode === "scene-frames" && t.meta.renderer === "pixel-lofi") {
+          const derived = derive(s.steps, s.deadline, s.now ?? new Date());
+          const status = computeLofiStatus(derived);
+          const tmp = document.createElement("canvas");
+          tmp.width = LOFI_W;
+          tmp.height = LOFI_H;
+          const tctx = tmp.getContext("2d");
+          if (!tctx) throw new Error("Canvas is not available.");
+          tctx.imageSmoothingEnabled = false;
+          const frames: string[] = [];
+          const FRAME_COUNT = 16;
+          for (let i = 0; i < FRAME_COUNT; i++) {
+            tctx.clearRect(0, 0, LOFI_W, LOFI_H);
+            renderLofiSeamlessLoopFrame(tctx, status, i / FRAME_COUNT);
+            const url = tmp.toDataURL("image/png");
+            const b64 = url.slice(url.indexOf(",") + 1);
+            if (b64.length >= 100 && b64.startsWith("iVBORw0KGgo")) {
+              frames.push(b64);
+            }
+          }
+          tmp.width = tmp.height = 0;
+          if (frames.length > 0) {
+            send(JSON.stringify({ type: "wallpaper-frames", frames, fps: 16, pixel: true, width: LOFI_W, height: LOFI_H }));
+            return;
+          }
+        }
+
         if (mode === "scene-frames" && pixelCanvas && pixelCanvas.width > 0 && pixelCanvas.height > 0) {
           const frameW = pixelCanvas.width;
           const frameH = pixelCanvas.height;
@@ -122,7 +151,7 @@ export function WallpaperMaker() {
           if (!tctx) throw new Error("Canvas is not available.");
           tctx.imageSmoothingEnabled = false;
           const frames: string[] = [];
-          const FRAME_COUNT = 12;
+          const FRAME_COUNT = 16;
           for (let i = 0; i < FRAME_COUNT; i++) {
             tctx.clearRect(0, 0, frameW, frameH);
             tctx.drawImage(pixelCanvas, 0, 0, frameW, frameH);
@@ -131,11 +160,11 @@ export function WallpaperMaker() {
             if (b64.length >= 100 && b64.startsWith("iVBORw0KGgo")) {
               frames.push(b64);
             }
-            if (i < FRAME_COUNT - 1) await sleep(110);
+            if (i < FRAME_COUNT - 1) await sleep(75);
           }
           tmp.width = tmp.height = 0;
           if (frames.length > 0) {
-            send(JSON.stringify({ type: "wallpaper-frames", frames, fps: 9, pixel: true, width: frameW, height: frameH }));
+            send(JSON.stringify({ type: "wallpaper-frames", frames, fps: 12, pixel: true, width: frameW, height: frameH }));
             return;
           }
         }

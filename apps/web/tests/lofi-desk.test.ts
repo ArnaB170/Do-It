@@ -12,7 +12,7 @@ import {
   triggerLofiStepComplete,
   triggerLofiTap,
 } from "../lib/scene-renderer/lofi-desk-logic";
-import { renderLofiDeskFrame } from "../lib/scene-renderer/lofi-desk-render";
+import { renderLofiDeskFrame, renderLofiSeamlessLoopFrame } from "../lib/scene-renderer/lofi-desk-render";
 import { validateLofiDeskSprites } from "../lib/scene-renderer/lofi-desk-sprites";
 
 function makeDerived(
@@ -152,5 +152,46 @@ describe("Lo-Fi Cat Desk theme", () => {
     const m2 = makeMockCtx();
     renderLofiDeskFrame(m2.ctx, sim, status, { reducedMotion: true });
     expect(m2.getRects()).toBeGreaterThan(200);
+  });
+
+  it("renders a deterministic seamless 16-frame loop across all 6 stages", () => {
+    const capture = (status: ReturnType<typeof computeLofiStatus>, phase: number) => {
+      const ops: string[] = [];
+      const ctx = {
+        imageSmoothingEnabled: true,
+        fillStyle: "",
+        globalAlpha: 1,
+        save: () => {},
+        restore: () => {},
+        translate: () => {},
+        fillRect: (x: number, y: number, w: number, h: number) => {
+          ops.push(`${ctx.fillStyle}|${ctx.globalAlpha}|${x},${y},${w},${h}`);
+        },
+      };
+      renderLofiSeamlessLoopFrame(ctx as unknown as CanvasRenderingContext2D, status, phase);
+      return ops;
+    };
+
+    const cases = [
+      makeDerived(0, 0.1, -0.1, false, 0, 5),
+      makeDerived(0.2, 0.2, 0, false, 1, 5),
+      makeDerived(0.5, 0.4, 0.1, false, 2, 4),
+      makeDerived(0.8, 0.5, 0.3, false, 4, 5),
+      makeDerived(1, 0.7, 0.3, true, 5, 5),
+      makeDerived(0.4, 1.15, -0.75, false, 2, 5),
+    ];
+
+    for (const d of cases) {
+      const status = computeLofiStatus(d);
+      const p0 = capture(status, 0);
+      const p1 = capture(status, 1);
+      expect(p0.length).toBeGreaterThan(200);
+      expect(p0).toEqual(p1); // exact seamless wrap between end and start of loop
+      const mid = capture(status, 0.5);
+      expect(mid.length).toBeGreaterThan(200);
+      for (let i = 1; i < 16; i++) {
+        expect(capture(status, i / 16).length).toBeGreaterThan(200);
+      }
+    }
   });
 });

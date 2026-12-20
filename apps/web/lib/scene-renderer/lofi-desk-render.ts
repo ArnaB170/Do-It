@@ -485,7 +485,7 @@ function drawWallAndDecor(ctx: CanvasRenderingContext2D, sim: LofiSimState, stat
   }
 }
 
-function drawDeskAndProps(ctx: CanvasRenderingContext2D, sim: LofiSimState, status: LofiStatus, reducedMotion: boolean) {
+function drawDeskAndProps(ctx: CanvasRenderingContext2D, sim: LofiSimState, status: LofiStatus, reducedMotion: boolean, loopPhase?: number) {
   const t = reducedMotion ? 0 : sim.elapsed;
 
   // Main walnut desk top (overscanned)
@@ -585,7 +585,7 @@ function drawDeskAndProps(ctx: CanvasRenderingContext2D, sim: LofiSimState, stat
   ctx.fillStyle = "#ffdf9e";
   ctx.fillRect(kx - 3, ky - waxH - 1, 6, 2);
   // Flame
-  const flick = reducedMotion ? 0 : Math.floor(t * 7) % 2;
+  const flick = loopPhase !== undefined ? (Math.floor(loopPhase * 4) % 2) : (reducedMotion ? 0 : Math.floor(t * 7) % 2);
   const flameY = ky - waxH - 4;
   drawPixelCircle(ctx, kx, flameY, 7, "rgba(244,184,96,0.18)");
   ctx.fillStyle = "#e8834a";
@@ -606,9 +606,11 @@ function drawDeskAndProps(ctx: CanvasRenderingContext2D, sim: LofiSimState, stat
   // 4) Study Partner (scale 2x -> 52x60px)
   let partnerSprite: LofiSprite;
   if (status.stage === "rain-off") {
-    partnerSprite = Math.floor(t * 1.1) % 2 === 0 ? PARTNER_SPRITES.idleDark0 : PARTNER_SPRITES.idleDark1;
+    const f = loopPhase !== undefined ? Math.floor(loopPhase * 2) % 2 : Math.floor(t * 1.1) % 2;
+    partnerSprite = f === 0 ? PARTNER_SPRITES.idleDark0 : PARTNER_SPRITES.idleDark1;
   } else if (status.stage === "golden-sunrise") {
-    partnerSprite = Math.floor(t * 0.45) % 2 === 0 ? PARTNER_SPRITES.stretchVictory : PARTNER_SPRITES.morningTea;
+    const f = loopPhase !== undefined ? Math.floor(loopPhase * 2) % 2 : Math.floor(t * 0.45) % 2;
+    partnerSprite = f === 0 ? PARTNER_SPRITES.stretchVictory : PARTNER_SPRITES.morningTea;
   } else if (sim.sipTeaTimer > 0 || sim.wakeTimer > 0) {
     partnerSprite = PARTNER_SPRITES.sipTea;
   } else if (sim.pageTurnTimer > 0) {
@@ -616,7 +618,8 @@ function drawDeskAndProps(ctx: CanvasRenderingContext2D, sim: LofiSimState, stat
   } else if (status.stage === "late-vigil") {
     partnerSprite = PARTNER_SPRITES.lateVigil;
   } else {
-    partnerSprite = Math.floor(t * 2.8) % 2 === 0 ? PARTNER_SPRITES.write0 : PARTNER_SPRITES.write1;
+    const f = loopPhase !== undefined ? Math.floor(loopPhase * 4) % 2 : Math.floor(t * 2.8) % 2;
+    partnerSprite = f === 0 ? PARTNER_SPRITES.write0 : PARTNER_SPRITES.write1;
   }
   drawLofiSprite(ctx, partnerSprite, 108, 160, { scale: 2 });
 
@@ -703,7 +706,8 @@ function drawDeskAndProps(ctx: CanvasRenderingContext2D, sim: LofiSimState, stat
   const pos = getMochiPosition(sim, status);
   let catSprite: LofiSprite;
   if (status.stage === "rain-off") {
-    catSprite = Math.floor(t * 1.1) % 2 === 0 ? MOCHI_SPRITES.sleepNotebook0 : MOCHI_SPRITES.sleepNotebook1;
+    const f = loopPhase !== undefined ? Math.floor(loopPhase * 2) % 2 : Math.floor(t * 1.1) % 2;
+    catSprite = f === 0 ? MOCHI_SPRITES.sleepNotebook0 : MOCHI_SPRITES.sleepNotebook1;
   } else if (sim.petTimer > 0) {
     catSprite = MOCHI_SPRITES.happyPet;
   } else if (status.stage === "golden-sunrise") {
@@ -717,14 +721,20 @@ function drawDeskAndProps(ctx: CanvasRenderingContext2D, sim: LofiSimState, stat
   } else if (sim.catAction === "elbowNudge" || status.stage === "late-vigil") {
     catSprite = MOCHI_SPRITES.elbowNudge;
   } else {
-    catSprite = Math.floor(t * 1.8) % 2 === 0 ? MOCHI_SPRITES.loaf0 : MOCHI_SPRITES.loaf1;
+    const f = loopPhase !== undefined ? Math.floor(loopPhase * 2) % 2 : Math.floor(t * 1.8) % 2;
+    catSprite = f === 0 ? MOCHI_SPRITES.loaf0 : MOCHI_SPRITES.loaf1;
   }
   const perkY = sim.catEarPerkTimer > 0 && !reducedMotion && Math.floor(t * 12) % 2 === 0 ? -1 : 0;
   drawLofiSprite(ctx, catSprite, pos.x, pos.y + perkY, { scale: 2 });
 
   // Sleepy z · z · Z when napping on closed notebook
   if (status.stage === "rain-off") {
-    const bob = reducedMotion ? 0 : Math.round(Math.sin(t * 2.1) * 2);
+    const bob =
+      loopPhase !== undefined
+        ? Math.round(Math.sin(loopPhase * Math.PI * 2) * 2)
+        : reducedMotion
+          ? 0
+          : Math.round(Math.sin(t * 2.1) * 2);
     drawPixelText(ctx, "z", pos.x + 12, pos.y - 26 + bob, "#9bb8ff", "left", "#140e18");
     drawPixelText(ctx, "Z", pos.x + 18, pos.y - 34 - bob, "#f6ead7", "left", "#140e18");
   }
@@ -899,4 +909,221 @@ export function renderLofiDeskFrame(
   drawCassetteHud(ctx, sim, status, reducedMotion);
 
   ctx.restore();
+}
+
+/**
+ * Deterministic 1.0s seamless loop renderer for remote lock-screen frame-loop export
+ * (16 frames @ 16fps = zero rAF jitter, zero loop seam between frame 15 and frame 0).
+ */
+export function renderLofiSeamlessLoopFrame(
+  ctx: CanvasRenderingContext2D,
+  status: LofiStatus,
+  phase01: number,
+): void {
+  const u = ((phase01 % 1) + 1) % 1;
+  const tau = Math.PI * 2;
+  const rainCycles = status.behindPace ? 2 : 1;
+
+  const rain = Array.from({ length: 34 }, (_, i) => {
+    const s1 = (i * 73 + 19) % 136;
+    const s2 = (i * 41 + 11) % 94;
+    const x = 12 + (((s1 - u * 34 * rainCycles) % 136) + 136) % 136;
+    const y = 32 + ((s2 + u * 94 * rainCycles) % 94);
+    return { x, y, speed: 0, len: 7 + (i % 5) };
+  });
+
+  const dropCols = [26, 44, 62, 74, 96, 114, 128, 139];
+  const condensation = dropCols.map((baseX, i) => {
+    const y0 = 38 + ((i * 19) % 72);
+    const dy = (u * 90 + y0 - 34) % 90;
+    return {
+      x: baseX,
+      y: 34 + dy,
+      speed: 0,
+      len: 3 + (i % 2) * 2,
+      wiggle: i * 1.17,
+    };
+  });
+
+  const dust = Array.from({ length: 16 }, (_, i) => {
+    const bx = 122 + ((i * 29) % 128);
+    const by = 96 + ((i * 17) % 50);
+    const phase = (i * 1.37) % tau;
+    return {
+      x: bx + Math.cos(u * tau + phase) * 4,
+      y: by + Math.sin(u * tau + phase) * 3,
+      vx: 0,
+      vy: 0,
+      phase,
+    };
+  });
+
+  const steam = Array.from({ length: 6 }, (_, i) => {
+    const p = (u + i / 6) % 1;
+    return {
+      x: 213 + Math.sin(p * tau + i) * 2.5,
+      y: 136 - p * 24,
+      age: p * 2.2,
+      maxAge: 2.2,
+      drift: 0,
+    };
+  });
+
+  const sim: LofiSimState = {
+    elapsed: u,
+    progressVis: status.progress,
+    rain,
+    condensation,
+    dust,
+    steam,
+    particles: [],
+    popups: [],
+    nextCatActionIn: 15,
+    catAction: "none",
+    catActionTimer: 0,
+    catActionToggle: 0,
+    catEarPerkTimer: 0,
+    petTimer: 0,
+    eqPaletteIndex: 0,
+    lampFlashTimer: 0,
+    pageTurnTimer: 0,
+    sipTeaTimer: 0,
+    wakeTimer: 0,
+    plantPopTimer: 0,
+    sunriseBloomTimer: 0,
+    shootingStarTimer: status.stage === "starry-predawn" && u < 0.85 ? 0.85 - u : 0,
+    shootingStarX: 28,
+    shootingStarY: 42,
+    butterflyPhase: u * tau,
+    rngState: 0x64a17e2d,
+    nextSteamIn: 1,
+    nextShootingStarIn: 5,
+  };
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.save();
+  ctx.fillStyle = "#0b1021";
+  ctx.fillRect(-12, -12, LOFI_W + 24, LOFI_H + 24);
+
+  // Use exact periodic integers so frame 15 wraps seamlessly into frame 0
+  drawWallAndDecorLoop(ctx, sim, status, u);
+  drawWindowLoop(ctx, sim, status, u);
+  drawDitheredLampCone(ctx, sim, status, false);
+  drawDeskAndPropsLoop(ctx, sim, status, u);
+  drawLightingAndFxLoop(ctx, sim, status, u);
+  drawCassetteHudLoop(ctx, sim, status, u);
+
+  ctx.restore();
+}
+
+function drawWallAndDecorLoop(ctx: CanvasRenderingContext2D, sim: LofiSimState, status: LofiStatus, u: number) {
+  drawWallAndDecor(ctx, sim, status, true);
+  // Overwrite live boombox spinning reels & 4-bar EQ with exact periodic motion
+  const bx = 208;
+  const by = 33;
+  const boomActive = status.stage !== "rain-off";
+  const eqPal = EQ_PALETTES[sim.eqPaletteIndex % EQ_PALETTES.length];
+  if (!boomActive) return;
+
+  const spin = Math.floor(u * 4) % 2;
+  ctx.fillStyle = "#19131a";
+  ctx.fillRect(bx + 21, by + 6, 4, 4);
+  ctx.fillRect(bx + 31, by + 6, 4, 4);
+  ctx.fillStyle = "#f6ead7";
+  if (spin === 0) {
+    ctx.fillRect(bx + 22, by + 6, 2, 1);
+    ctx.fillRect(bx + 32, by + 9, 2, 1);
+  } else {
+    ctx.fillRect(bx + 21, by + 7, 1, 2);
+    ctx.fillRect(bx + 34, by + 7, 1, 2);
+  }
+
+  ctx.fillStyle = "#19131a";
+  ctx.fillRect(bx + 17, by + 13, 22, 4);
+  const tau = Math.PI * 2;
+  for (let i = 0; i < 4; i++) {
+    const barH = 1 + Math.floor((Math.sin(u * tau * (i % 2 === 0 ? 1 : 2) + i * 1.4) * 0.5 + 0.5) * 3.4);
+    ctx.fillStyle = eqPal[i % eqPal.length];
+    ctx.fillRect(bx + 19 + i * 5, by + 17 - barH, 3, barH);
+  }
+}
+
+function drawWindowLoop(ctx: CanvasRenderingContext2D, sim: LofiSimState, status: LofiStatus, u: number) {
+  drawWindow(ctx, sim, status, true);
+  const tau = Math.PI * 2;
+  // Subtle periodic twinkling stars in clearing-moon / starry-predawn
+  if (status.stage === "clearing-moon" || status.stage === "starry-predawn") {
+    const stars = [
+      [24, 42], [38, 52], [54, 40], [72, 48], [88, 39], [104, 46],
+      [122, 41], [136, 54], [30, 62], [62, 60], [96, 58], [130, 66],
+      [44, 44], [112, 56], [82, 42], [18, 50],
+    ];
+    for (let i = 0; i < stars.length; i++) {
+      if (status.stage === "clearing-moon" && i % 2 === 1) continue;
+      const [sx, sy] = stars[i];
+      const blink = 0.45 + 0.55 * Math.abs(Math.sin(u * tau + i * 0.9));
+      ctx.fillStyle = blink > 0.7 ? "#f6ead7" : "#9bb8ff";
+      ctx.fillRect(sx, sy, i % 5 === 0 ? 2 : 1, 1);
+    }
+  }
+  // Gentle periodic butterfly hover at 100%
+  if (status.stage === "golden-sunrise") {
+    const bx = Math.round(48 + Math.sin(u * tau) * 16);
+    const by = Math.round(84 + Math.sin(u * tau * 2) * 5);
+    const wing = Math.floor(u * 8) % 2 === 0 ? ICON_BUTTERFLY_0 : ICON_BUTTERFLY_1;
+    drawPixelIcon(ctx, wing, bx, by, "#ffdf9e", "#6e4736", 1);
+  }
+}
+
+function drawDeskAndPropsLoop(ctx: CanvasRenderingContext2D, sim: LofiSimState, status: LofiStatus, u: number) {
+  drawDeskAndProps(ctx, sim, status, true, u);
+}
+
+function drawLightingAndFxLoop(ctx: CanvasRenderingContext2D, sim: LofiSimState, status: LofiStatus, u: number) {
+  const tau = Math.PI * 2;
+  if (status.stage === "golden-sunrise") {
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const startX = 28 + i * 32;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(255,223,158,0.13)" : "rgba(255,158,125,0.09)";
+      for (let y = 34; y < 176; y += 2) {
+        ctx.fillRect(startX + Math.round((y - 34) * 0.95), y, 16, 2);
+      }
+    }
+    ctx.restore();
+  }
+  if (status.lampOn || status.stage === "golden-sunrise") {
+    for (let i = 0; i < sim.dust.length; i++) {
+      const m = sim.dust[i];
+      const blink = 0.45 + 0.55 * Math.sin(u * tau + m.phase);
+      if (blink > 0.35) {
+        ctx.fillStyle = status.stage === "golden-sunrise" ? "rgba(255,223,158,0.72)" : "rgba(244,184,96,0.68)";
+        ctx.fillRect(Math.round(m.x), Math.round(m.y), 1, 1);
+      }
+    }
+  }
+}
+
+function drawCassetteHudLoop(ctx: CanvasRenderingContext2D, sim: LofiSimState, status: LofiStatus, u: number) {
+  drawCassetteHud(ctx, sim, status, true);
+  if (status.stage === "rain-off") return;
+  const x = 6;
+  const y = 2;
+  const spin = Math.floor(u * 4) % 2;
+  for (const rx of [x + 124, x + 142]) {
+    ctx.fillStyle = "#140e18";
+    ctx.fillRect(rx, y + 4, 7, 7);
+    ctx.fillStyle = "#f4b860";
+    ctx.fillRect(rx + 1, y + 5, 5, 5);
+    ctx.fillStyle = "#19131a";
+    ctx.fillRect(rx + 2, y + 6, 3, 3);
+    ctx.fillStyle = "#f6ead7";
+    if (spin === 0) {
+      ctx.fillRect(rx + 3, y + 5, 1, 1);
+      ctx.fillRect(rx + 3, y + 9, 1, 1);
+    } else {
+      ctx.fillRect(rx + 1, y + 7, 1, 1);
+      ctx.fillRect(rx + 5, y + 7, 1, 1);
+    }
+  }
 }

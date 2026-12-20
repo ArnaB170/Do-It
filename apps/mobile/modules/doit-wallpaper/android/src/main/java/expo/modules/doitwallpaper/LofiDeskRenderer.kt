@@ -133,8 +133,65 @@ class LofiDeskRenderer {
   private var mochiPosX = 162
   private var mochiPosY = 156
 
+  // Pre-baked 2x2 dithered amber light cone (1 bitmap blit per frame instead of ~2,200 drawRects)
+  private val lampConeBitmap: Bitmap = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+  private val lampConePaint = Paint().apply {
+    isAntiAlias = false
+    isFilterBitmap = false
+  }
+  private var cachedCountDone = -1
+  private var cachedCountTotal = -1
+  private var cachedCountPct = -1
+  private var cachedCountLabel = "0%"
+
   init {
+    bakeLampCone()
     resetPools()
+  }
+
+  private fun bakeLampCone() {
+    val c = Canvas(lampConeBitmap)
+    val bp = Paint().apply {
+      isAntiAlias = false
+      isFilterBitmap = false
+      style = Paint.Style.FILL
+    }
+    val topX = 238
+    val topY = 92
+    val botY = 152
+    var y = topY
+    while (y < botY) {
+      val frac = (y - topY).toFloat() / (botY - topY).toFloat()
+      val halfW = (14f + frac * 108f).roundToInt()
+      val cx = (topX - frac * 34f).roundToInt()
+      val alphaOuter = 0.09f + 0.07f * (1f - frac)
+      val alphaInner = 0.14f + 0.10f * (1f - frac)
+      val cInA = argb(alphaInner, 0xffdf9e)
+      val cInB = argb(alphaInner * 0.65f, 0xf4b860)
+      val cOut = argb(alphaOuter, 0xf4b860)
+      val cEdge = argb(alphaOuter * 0.5f, 0xf4b860)
+      var x = cx - halfW
+      while (x <= cx + halfW) {
+        val dist = abs(x - cx).toFloat() / max(1, halfW).toFloat()
+        val checker = (((x shr 1) + (y shr 1)) and 1) == 0
+        when {
+          dist < 0.48f -> {
+            bp.color = if (checker) cInA else cInB
+            c.drawRect(x.toFloat(), y.toFloat(), (x + 2).toFloat(), (y + 2).toFloat(), bp)
+          }
+          dist < 0.82f -> if (checker) {
+            bp.color = cOut
+            c.drawRect(x.toFloat(), y.toFloat(), (x + 2).toFloat(), (y + 2).toFloat(), bp)
+          }
+          ((x shr 1) and 1) == 0 && ((y shr 1) and 1) == 0 -> {
+            bp.color = cEdge
+            c.drawRect(x.toFloat(), y.toFloat(), (x + 2).toFloat(), (y + 2).toFloat(), bp)
+          }
+        }
+        x += 2
+      }
+      y += 2
+    }
   }
 
   fun onScreenWake() {
@@ -903,33 +960,8 @@ class LofiDeskRenderer {
     if (!sLampOn) return
     val warmMult = if (sStage == "late-vigil") 0.72f else 1.0f
     val flicker = if (calm) 1.0f else 0.96f + 0.04f * sin(t * 5.2f)
-    val topX = 238
-    val topY = 92
-    val botY = 152
-    var y = topY
-    while (y < botY) {
-      val frac = (y - topY).toFloat() / (botY - topY).toFloat()
-      val halfW = (14f + frac * 108f).roundToInt()
-      val cx = (topX - frac * 34f).roundToInt()
-      val alphaOuter = (0.09f + 0.07f * (1f - frac)) * warmMult * flicker
-      val alphaInner = (0.14f + 0.10f * (1f - frac)) * warmMult * flicker
-      val cInA = argb(alphaInner, 0xffdf9e)
-      val cInB = argb(alphaInner * 0.65f, 0xf4b860)
-      val cOut = argb(alphaOuter, 0xf4b860)
-      val cEdge = argb(alphaOuter * 0.5f, 0xf4b860)
-      var x = cx - halfW
-      while (x <= cx + halfW) {
-        val dist = abs(x - cx).toFloat() / max(1, halfW).toFloat()
-        val checker = (((x shr 1) + (y shr 1)) and 1) == 0
-        when {
-          dist < 0.48f -> rect(x, y, 2, 2, if (checker) cInA else cInB)
-          dist < 0.82f -> if (checker) rect(x, y, 2, 2, cOut)
-          ((x shr 1) and 1) == 0 && ((y shr 1) and 1) == 0 -> rect(x, y, 2, 2, cEdge)
-        }
-        x += 2
-      }
-      y += 2
-    }
+    lampConePaint.alpha = (warmMult * flicker * 255f).roundToInt().coerceIn(0, 255)
+    bufCanvas.drawBitmap(lampConeBitmap, 0f, 0f, lampConePaint)
   }
 
   private fun drawDeskAndProps(t: Float, calm: Boolean) {
@@ -1177,7 +1209,14 @@ class LofiDeskRenderer {
       }
     }
 
-    val countLabel = if (sTotal > 0) "PAGES: $sDoneCount/$sTotal" else "${(sProgress * 100f).roundToInt()}%"
+    val pct = (sProgress * 100f).roundToInt()
+    if (sTotal != cachedCountTotal || sDoneCount != cachedCountDone || pct != cachedCountPct) {
+      cachedCountTotal = sTotal
+      cachedCountDone = sDoneCount
+      cachedCountPct = pct
+      cachedCountLabel = if (sTotal > 0) "PAGES: $sDoneCount/$sTotal" else "$pct%"
+    }
+    val countLabel = cachedCountLabel
     val countW = measurePixelText(countLabel)
     drawPixelText(countLabel, x + w - 6, y + 5, C_GOLD, ALIGN_RIGHT, C_INK)
 
