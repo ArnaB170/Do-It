@@ -64,12 +64,52 @@ do $$ begin
   end;
 end $$;
 
+-- ---- Jarvis: blocks, block_tasks, pomodoro, weekly flags ----
+select public.create_task_with_steps('Weekly main thing', now(), now() + interval '3 days', 'bonsai',
+  '[{"label":"a"},{"label":"b"}]'::jsonb, false, true, 45) as weekly_task \gset
+
+select public.create_task_with_steps('Mini task', now(), now() + interval '1 day', 'constellation',
+  '[{"label":"step"}]'::jsonb, true, false, null) as mini_task \gset
+
+select public.create_block_with_tasks(
+  (now() at time zone 'utc')::date,
+  now(),
+  now() + interval '2 hours',
+  0,
+  array[:'weekly_task', :'mini_task']::uuid[]
+) as block_id \gset
+
+do $$ begin
+  assert (select count(*) from public.blocks) = 1, 'block created';
+  assert (select count(*) from public.block_tasks) = 2, 'block tasks attached';
+  assert (select order_index from public.block_tasks where task_id = (select id from public.tasks where title = 'Mini task')) = 1, 'task order kept';
+  assert (select deadline_tbd from public.tasks where title = 'Mini task') = true, 'deadline_tbd flag';
+  assert (select is_weekly_main from public.tasks where title = 'Weekly main thing') = true, 'is_weekly_main flag';
+  assert (select estimate_minutes from public.tasks where title = 'Weekly main thing') = 45, 'estimate kept';
+end $$;
+
+select public.set_block_current_task(:'block_id', :'mini_task');
+do $$ begin
+  assert (select current_task_id from public.blocks) = (select id from public.tasks where title = 'Mini task'), 'current task set';
+end $$;
+
+insert into public.pomodoro_sessions (task_id, block_id, target_end_at, duration_seconds)
+values ((select id from public.tasks where title = 'Mini task'), (select id from public.blocks), now() + interval '25 minutes', 1500);
+do $$ begin
+  assert (select count(*) from public.pomodoro_sessions) = 1, 'pomodoro session';
+  assert (select phase from public.pomodoro_sessions) = 'focus', 'default phase';
+end $$;
+
+-- blocks stay user-scoped: Bob sees none of this and cannot attach to Alice's block
 -- ---- as Bob ----
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$ begin
   assert (select count(*) from public.tasks) = 0, 'bob cannot see alice''s tasks';
   assert (select count(*) from public.steps) = 0, 'bob cannot see alice''s steps';
   assert (select count(*) from public.profiles) = 1, 'bob sees only his profile';
+  assert (select count(*) from public.blocks) = 0, 'bob cannot see alice''s blocks';
+  assert (select count(*) from public.block_tasks) = 0, 'bob cannot see alice''s block tasks';
+  assert (select count(*) from public.pomodoro_sessions) = 0, 'bob cannot see alice''s pomodoros';
 end $$;
 
 -- Bob cannot write into Alice's task, nor take ownership of rows
@@ -92,13 +132,19 @@ begin
   exception when insufficient_privilege then null;
   end;
   perform public.reorder_steps(alice_task, array[]::uuid[]);
+  begin
+    perform public.create_block_with_tasks((now() at time zone 'utc')::date, now(), now() + interval '1 hour', 0, array[alice_task]::uuid[]);
+    raise exception 'bob created a block in alice''s data';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 reset role;
 do $$ begin
-  assert (select count(*) from public.tasks) = 1, 'alice''s task survived bob';
+  assert (select count(*) from public.tasks) = 3, 'alice''s tasks survived bob';
   assert (select count(*) from public.steps where done) = 2, 'bob changed nothing';
   assert (select count(*) from public.steps where label = 'sneaky') = 0, 'no sneaky step';
+  assert (select count(*) from public.blocks) = 1, 'no extra block created';
 end $$;
 
 -- anonymous users see nothing and cannot call RPCs
@@ -111,6 +157,16 @@ do $$ begin
   begin
     perform public.create_task_with_steps('x', now(), now() + interval '1 day', 'bonsai', '[{"label":"a"}]'::jsonb);
     raise exception 'anon called rpc';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.create_block_with_tasks((now() at time zone 'utc')::date, now(), now() + interval '1 hour', 0, array[]::uuid[]);
+    raise exception 'anon called create_block_with_tasks';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.set_block_current_task(gen_random_uuid(), gen_random_uuid());
+    raise exception 'anon called set_block_current_task';
   exception when insufficient_privilege then null;
   end;
 end $$;

@@ -4,19 +4,32 @@
  * Row Level Security in the database limits every call to the signed-in user's own rows.
  */
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "./database.types";
+import type { Database, Tables } from "./database.types";
 import {
   DataError,
   LIMITS,
+  POMODORO_PHASES,
+  checkBlockTimes,
+  checkDate,
   checkLabel,
+  toBlock,
+  toBlockWithTasks,
   toISO,
+  toPomodoroSession,
   toProfile,
   toStep,
   toTask,
   toTaskBase,
   toTaskSummary,
   validateNewTask,
+  type Block,
+  type BlockPatch,
+  type BlockWithTasks,
+  type NewBlock,
+  type NewPomodoro,
   type NewTask,
+  type PomodoroPhase,
+  type PomodoroSession,
   type Profile,
   type Step,
   type StepPatch,
@@ -24,6 +37,7 @@ import {
   type TaskBase,
   type TaskPatch,
   type TaskSummary,
+  type UnfinishedTask,
 } from "./model";
 
 export type DoItClient = SupabaseClient<Database>;
@@ -65,9 +79,12 @@ export async function createTask(client: DoItClient, input: NewTask): Promise<st
   const { data, error } = await client.rpc("create_task_with_steps", {
     p_title: input.title.trim(),
     p_deadline_start: toISO(input.deadlineStart ?? new Date()),
-    p_deadline_end: toISO(input.deadlineEnd),
+    p_deadline_end: toISO(input.deadlineEnd ?? new Date(Date.UTC(2099, 11, 31))),
     p_theme_id: input.themeId,
     p_steps: steps,
+    p_deadline_tbd: input.deadlineTbd ?? false,
+    p_is_weekly_main: input.isWeeklyMain ?? false,
+    p_estimate_minutes: input.estimateMinutes ?? null,
   });
   if (error || !data) fail("create the task", error);
   return data;
@@ -82,6 +99,12 @@ export async function updateTask(client: DoItClient, id: string, patch: TaskPatc
   }
   if (patch.deadlineStart !== undefined) row.deadline_start = toISO(patch.deadlineStart);
   if (patch.deadlineEnd !== undefined) row.deadline_end = toISO(patch.deadlineEnd);
+  if (patch.deadlineTbd !== undefined) row.deadline_tbd = patch.deadlineTbd;
+  if (patch.isWeeklyMain !== undefined) row.is_weekly_main = patch.isWeeklyMain;
+  if (patch.estimateMinutes !== undefined) {
+    if (patch.estimateMinutes !== null && !(patch.estimateMinutes >= 1)) throw new DataError("Estimates must be at least 1 minute.", "invalid_input");
+    row.estimate_minutes = patch.estimateMinutes;
+  }
   if (patch.themeId !== undefined) row.theme_id = patch.themeId;
   const { data, error } = await client.from("tasks").update(row).eq("id", id).select().single();
   if (error) fail("save the task", error);
@@ -161,4 +184,214 @@ export async function updateProfile(client: DoItClient, userId: string, patch: {
   const { data, error } = await client.from("profiles").update({ display_name: name }).eq("id", userId).select().single();
   if (error) fail("save your profile", error);
   return toProfile(data);
+}
+
+/* ---------------------------------------------------------------- */
+/* Blocks (Jarvis daily plan)                                        */
+/* ---------------------------------------------------------------- */
+
+/** All of the user's blocks for one local calendar date (e.g. "2026-12-28"), in order. */
+export async function getBlocksForDate(client: DoItClient, date: string): Promise<Block[]> {
+  const { data, error } = await client.from("blocks").select("*").eq("date", date).order("order_index", { ascending: true });
+  if (error) fail("load your blocks", error);
+  return (data ?? []).map(toBlock);
+}
+
+/** One block with its mini-tasks (ordered), or null if it is not yours. */
+export async function getBlockWithTasks(client: DoItClient, blockId: string): Promise<BlockWithTasks | null> {
+  const { data, error } = await client
+    .from("blocks")
+    .select("*, block_tasks(*, tasks(*, steps(done, weight)))")
+    .eq("id", blockId)
+    .maybeSingle();
+  if (error) {
+    if (error.code === "22P02") return null; // not a uuid
+    fail("load this block", error);
+  }
+  return data ? toBlockWithTasks(data) : null;
+}
+
+/** Creates a block (optionally with mini-tasks) in one transaction. Returns the new block id. */
+export async function createBlock(client: DoItClient, input: NewBlock): Promise<string> {
+  const date = checkDate(input.date);
+  const { startAt, endAt } = checkBlockTimes(input.startAt, input.endAt);
+  const { data, error } = await client.rpc("create_block_with_tasks", {
+    p_date: date,
+    p_start_at: startAt,
+    p_end_at: endAt,
+    p_order_index: input.orderIndex ?? 0,
+    p_task_ids: input.taskIds ?? [],
+  });
+  if (error || !data) fail("create the block", error);
+  return data;
+}
+
+export async function updateBlock(client: DoItClient, id: string, patch: BlockPatch): Promise<Block> {
+  const row: Database["public"]["Tables"]["blocks"]["Update"] = {};
+  if (patch.date !== undefined) row.date = checkDate(patch.date);
+  if (patch.startAt !== undefined || patch.endAt !== undefined) {
+    const { data: current, error: loadError } = await client.from("blocks").select("start_at, end_at").eq("id", id).maybeSingle();
+    if (loadError) fail("load the block", loadError);
+    if (!current) throw new DataError("Block not found.", "not_found");
+    const { startAt, endAt } = checkBlockTimes(patch.startAt ?? current.start_at, patch.endAt ?? current.end_at);
+    row.start_at = startAt;
+    row.end_at = endAt;
+  }
+  if (patch.orderIndex !== undefined) row.order_index = patch.orderIndex;
+  const { data, error } = await client.from("blocks").update(row).eq("id", id).select().single();
+  if (error) fail("save the block", error);
+  return toBlock(data);
+}
+
+/** Highlights a mini-task as "Do this now"; null clears it. */
+export async function setCurrentTask(client: DoItClient, blockId: string, taskId: string | null): Promise<void> {
+  const { error } = await client.rpc("set_block_current_task", { p_block_id: blockId, p_task_id: taskId ?? null });
+  if (error) fail("set the current task", error);
+}
+
+/** Attaches an existing task to a block at the end (RLS + DB guard the ownership). */
+export async function addTaskToBlock(client: DoItClient, blockId: string, taskId: string): Promise<void> {
+  const { data, error } = await client.from("block_tasks").select("order_index").eq("block_id", blockId).order("order_index", { ascending: false }).limit(1);
+  if (error) fail("add the task to the block", error);
+  const orderIndex = data && data.length ? data[0].order_index + 1 : 0;
+  const insert = await client.from("block_tasks").insert({ block_id: blockId, task_id: taskId, order_index: orderIndex });
+  if (insert.error) fail("add the task to the block", insert.error);
+}
+
+export async function removeTaskFromBlock(client: DoItClient, blockId: string, taskId: string): Promise<void> {
+  const { error } = await client.from("block_tasks").delete().eq("block_id", blockId).eq("task_id", taskId);
+  if (error) fail("remove the task from the block", error);
+}
+
+/** Stores a new order for the block's mini-tasks. */
+export async function reorderBlockTasks(client: DoItClient, blockId: string, orderedTaskIds: string[]): Promise<void> {
+  const { error } = await client.rpc("reorder_block_tasks", { p_block_id: blockId, p_task_ids: orderedTaskIds });
+  if (error) fail("reorder the block tasks", error);
+}
+
+/* ---------------------------------------------------------------- */
+/* Pomodoro                                                          */
+/* ---------------------------------------------------------------- */
+
+/** Starts a pomodoro session. */
+export async function startPomodoro(client: DoItClient, input: NewPomodoro): Promise<PomodoroSession> {
+  const duration = input.durationSeconds;
+  if (!(duration >= 1)) throw new DataError("Pick a pomodoro length.", "invalid_input");
+  const phase: PomodoroPhase = input.phase ?? "focus";
+  if (!POMODORO_PHASES.includes(phase)) throw new DataError("Invalid pomodoro phase.", "invalid_input");
+  const targetEndAt = toISO(input.targetEndAt);
+  const startedAt = input.startedAt !== undefined ? toISO(input.startedAt) : new Date().toISOString();
+  if (new Date(targetEndAt).getTime() <= new Date(startedAt).getTime()) throw new DataError("The pomodoro must end after it starts.", "invalid_input");
+  const { data, error } = await client
+    .from("pomodoro_sessions")
+    .insert({ task_id: input.taskId ?? null, block_id: input.blockId ?? null, target_end_at: targetEndAt, started_at: startedAt, duration_seconds: duration, phase })
+    .select()
+    .single();
+  if (error) fail("start the pomodoro", error);
+  return toPomodoroSession(data);
+}
+
+/** Marks a pomodoro as finished. */
+export async function completePomodoro(client: DoItClient, id: string, completedAt = new Date()): Promise<PomodoroSession> {
+  const { data, error } = await client.from("pomodoro_sessions").update({ completed_at: toISO(completedAt) }).eq("id", id).select().single();
+  if (error) fail("finish the pomodoro", error);
+  return toPomodoroSession(data);
+}
+
+/** The user's most recent running pomodoro (not completed yet), or null. */
+export async function getActivePomodoro(client: DoItClient): Promise<PomodoroSession | null> {
+  const { data, error } = await client
+    .from("pomodoro_sessions")
+    .select("*")
+    .is("completed_at", null)
+    .order("started_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) fail("load the pomodoro", error);
+  return data ? toPomodoroSession(data) : null;
+}
+
+/** Finished focus sessions for one task, oldest first (for planner feedback). */
+export async function getPomodoroHistory(client: DoItClient, taskId: string): Promise<PomodoroSession[]> {
+  const { data, error } = await client
+    .from("pomodoro_sessions")
+    .select("*")
+    .eq("task_id", taskId)
+    .not("completed_at", "is", null)
+    .order("completed_at", { ascending: true });
+  if (error) fail("load pomodoro history", error);
+  return (data ?? []).map(toPomodoroSession);
+}
+
+/* ---------------------------------------------------------------- */
+/* Weekly main items + TBD + carry-over                              */
+/* ---------------------------------------------------------------- */
+
+/** Weekly main-things items for the week containing `weekStart` (inclusive). */
+export async function getWeeklyMainItems(client: DoItClient, weekStart: string): Promise<TaskSummary[]> {
+  const weekEnd = addDays(weekStart, 7);
+  const { data, error } = await client
+    .from("tasks")
+    .select("*, steps(done, weight)")
+    .eq("is_weekly_main", true)
+    .gte("deadline_end", weekStart)
+    .lt("deadline_end", weekEnd)
+    .order("deadline_end", { ascending: true });
+  if (error) fail("load your weekly main things", error);
+  return (data ?? []).map(toTaskSummary);
+}
+
+export async function setDeadlineTbd(client: DoItClient, taskId: string, deadlineTbd: boolean): Promise<TaskBase> {
+  const { data, error } = await client.from("tasks").update({ deadline_tbd: deadlineTbd }).eq("id", taskId).select().single();
+  if (error) fail("save the deadline status", error);
+  return toTaskBase(data);
+}
+
+/**
+ * Open tasks that were scheduled before `today` and are still unfinished —
+ * i.e. mini-tasks whose block started earlier than today. These are carry-over
+ * candidates the app asks the user to reschedule ("tomorrow, or another day?").
+ */
+export async function getUnfinishedFromPreviousDays(client: DoItClient, today: string): Promise<UnfinishedTask[]> {
+  const { data, error } = await client
+    .from("block_tasks")
+    .select("blocks!inner(date, start_at, id), tasks!inner(*, steps(done, weight))")
+    .lt("blocks.date", today)
+    .order("blocks.date", { ascending: false })
+    .order("order_index", { ascending: true });
+  if (error) fail("load unfinished work", error);
+  const rows = (data ?? []) as Array<{
+    blocks: { date: string; start_at: string; id: string };
+    tasks: Tables<"tasks"> & { steps: Pick<Tables<"steps">, "done" | "weight">[] | null };
+  }>;
+  const out: UnfinishedTask[] = [];
+  for (const r of rows) {
+    const summary = toTaskSummary(r.tasks);
+    if (summary.completedAt) continue; // finished; not carry-over
+    out.push({
+      ...summary,
+      fromDate: r.blocks.date,
+      fromBlockId: r.blocks.id,
+      blockStartAt: r.blocks.start_at,
+    });
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------- */
+/* Tiny date helpers (local app logic; kept here for reuse)          */
+/* ---------------------------------------------------------------- */
+
+/** Local "YYYY-MM-DD" of a Date in the caller's timezone. */
+export function toDateString(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return toDateString(dt);
 }

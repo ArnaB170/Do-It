@@ -1,0 +1,36 @@
+.wrap { display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
+
+.card { max-width: 760px; }
+
+.blockList { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.blockRow { display: flex; align-items: center; gap: 12px; }
+.blockTime { font-size: 13.5px; color: var(--text-2); min-width: 118px; }
+.now { font-size: 12px; color: var(--accent); padding: 3px 8px; border-radius: 999px; background: rgba(217, 178, 111, 0.12); border: 1px solid rgba(217, 178, 111, 0.3); }
+
+.fieldset { border: 0; padding: 0; margin: 0 0 14px; }
+.fieldset legend { margin-bottom: 8px; }
+
+.pickList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.pick {
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; cursor: pointer;
+  transition: background-color 120ms ease, opacity 140ms ease;
+}
+@media (hover: hover) and (pointer: fine) { .pick:hover { background: rgba(255, 255, 255, 0.04); } }
+.pick[data-on="false"] { opacity: 0.55; }
+.pickText { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pickTitle { font-size: 14px; }
+.pickHint { font-size: 12px; color: var(--text-3); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.chip {
+  height: 32px; padding: 0 13px; border-radius: 8px; border: 1px solid var(--border-strong);
+  background: var(--elevated); color: var(--text-2); font-size: 13px; cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.chip[data-active="true"] { border-color: rgba(217, 178, 111, 0.6); color: var(--text); background: rgba(217, 178, 111, 0.12); }
+
+.planText {
+  margin: 12px 0 0; padding: 14px; border-radius: 10px; background: var(--bg);
+  border: 1px solid var(--border); font-size: 13px; line-height: 1.7;
+  white-space: pre-wrap; font-family: var(--font-geist-mono), ui-monospace, monospace; overflow-x: auto;
+}

@@ -39,6 +39,12 @@ export interface TaskBase {
   /** ISO timestamps. */
   deadlineStart: string;
   deadlineEnd: string;
+  /** True when no deadline is known yet; the app nags daily until one is set. */
+  deadlineTbd: boolean;
+  /** True for weekly main-things items (headline items produced by weekly intake). */
+  isWeeklyMain: boolean;
+  /** Optional user-provided effort hint in minutes; planner falls back to steps × 15. */
+  estimateMinutes: number | null;
   themeId: ThemeId;
   createdAt: string;
   updatedAt: string;
@@ -73,6 +79,12 @@ export interface NewTask {
   /** Defaults to now. */
   deadlineStart?: string | Date;
   deadlineEnd: string | Date;
+  /** Set when the deadline is not known yet; the app nags daily until one is set. */
+  deadlineTbd?: boolean;
+  /** True for weekly main-things items. */
+  isWeeklyMain?: boolean;
+  /** Optional effort hint; the planner falls back to steps × 15. */
+  estimateMinutes?: number | null;
   themeId: ThemeId;
   steps: NewStep[];
 }
@@ -81,12 +93,98 @@ export interface TaskPatch {
   title?: string;
   deadlineStart?: string | Date;
   deadlineEnd?: string | Date;
+  deadlineTbd?: boolean;
+  isWeeklyMain?: boolean;
+  estimateMinutes?: number | null;
   themeId?: ThemeId;
 }
 
 export interface StepPatch {
   label?: string;
   weight?: number;
+}
+
+/* ---------------------------------------------------------------- */
+/* Blocks                                                            */
+/* ---------------------------------------------------------------- */
+
+export interface NewBlock {
+  /** Local calendar date, "YYYY-MM-DD". */
+  date: string;
+  startAt: string | Date;
+  endAt: string | Date;
+  orderIndex?: number;
+  /** Mini-task ids to attach in order. */
+  taskIds?: string[];
+}
+
+export interface BlockPatch {
+  date?: string;
+  startAt?: string | Date;
+  endAt?: string | Date;
+  orderIndex?: number;
+}
+
+export interface Block {
+  id: string;
+  userId: string;
+  /** Local calendar date, "YYYY-MM-DD". */
+  date: string;
+  startAt: string;
+  endAt: string;
+  orderIndex: number;
+  currentTaskId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BlockTask {
+  taskId: string;
+  orderIndex: number;
+}
+
+export interface BlockWithTasks extends Block {
+  /** Ordered by order_index. */
+  tasks: TaskSummary[];
+}
+
+/** Enriched row returned by getUnfinishedFromPreviousDays. */
+export interface UnfinishedTask extends TaskSummary {
+  /** The block (or date context) it last belonged to, if known. */
+  fromDate: string | null;
+  fromBlockId: string | null;
+  blockStartAt: string | null;
+}
+
+/* ---------------------------------------------------------------- */
+/* Pomodoro                                                          */
+/* ---------------------------------------------------------------- */
+
+export const POMODORO_PHASES = ["focus", "break"] as const;
+export type PomodoroPhase = (typeof POMODORO_PHASES)[number];
+export const POMODORO_DEFAULTS = { focusMinutes: 25, breakMinutes: 5 } as const;
+
+export interface NewPomodoro {
+  taskId?: string | null;
+  blockId?: string | null;
+  targetEndAt: string | Date;
+  durationSeconds: number;
+  phase?: PomodoroPhase;
+  startedAt?: string | Date;
+}
+
+export interface PomodoroSession {
+  id: string;
+  userId: string;
+  taskId: string | null;
+  blockId: string | null;
+  startedAt: string;
+  targetEndAt: string;
+  completedAt: string | null;
+  durationSeconds: number;
+  phase: PomodoroPhase;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /* ---------------------------------------------------------------- */
@@ -108,10 +206,17 @@ export function validateNewTask(input: NewTask, now: Date = new Date()): Record<
   else if (title.length > LIMITS.title) errors.title = `Keep the title under ${LIMITS.title} characters.`;
   if (!isThemeId(input.themeId)) errors.themeId = "Pick a theme.";
   const start = input.deadlineStart ? iso(input.deadlineStart) : now;
-  const end = iso(input.deadlineEnd);
-  if (!input.deadlineEnd || Number.isNaN(end.getTime())) errors.deadlineEnd = "Pick a deadline.";
+  const end = input.deadlineEnd ? iso(input.deadlineEnd) : new Date(NaN);
+  // deadline_tbd: no date picked yet — the app stores a far-future placeholder and
+  // nags until a real one is set, so a missing/invalid date is not a validation error.
+  if (input.deadlineTbd) {
+    /* TBD tasks skip the deadline check (deadlineEnd may be empty). */
+  } else if (!input.deadlineEnd || Number.isNaN(end.getTime())) errors.deadlineEnd = "Pick a deadline.";
   else if (Number.isNaN(start.getTime())) errors.deadlineStart = "Invalid start date.";
   else if (end.getTime() <= start.getTime()) errors.deadlineEnd = "The deadline must be in the future.";
+  if (input.estimateMinutes !== undefined && input.estimateMinutes !== null && !(input.estimateMinutes >= 1)) {
+    errors.estimateMinutes = "Estimates must be at least 1 minute.";
+  }
   const steps = (input.steps ?? []).filter((s) => s.label.trim());
   if (steps.length === 0) errors.steps = "Add at least one step.";
   else if (steps.length > LIMITS.steps) errors.steps = `A task can have at most ${LIMITS.steps} steps.`;
@@ -162,6 +267,9 @@ export function toTaskBase(r: Tables<"tasks">): TaskBase {
     title: r.title,
     deadlineStart: r.deadline_start,
     deadlineEnd: r.deadline_end,
+    deadlineTbd: r.deadline_tbd,
+    isWeeklyMain: r.is_weekly_main,
+    estimateMinutes: r.estimate_minutes,
     themeId: isThemeId(r.theme_id) ? r.theme_id : "bonsai",
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -184,3 +292,63 @@ export function toProfile(r: Tables<"profiles">): Profile {
 }
 
 export const toISO = (d: string | Date) => iso(d).toISOString();
+
+/* ---------------------------------------------------------------- */
+/* Block + pomodoro helpers and mappers                              */
+/* ---------------------------------------------------------------- */
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function checkDate(date: string): string {
+  const d = date.trim();
+  if (!DATE_RE.test(d)) throw new DataError("Pick a date.", "invalid_input");
+  const parsed = new Date(`${d}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) throw new DataError("Pick a date.", "invalid_input");
+  return d;
+}
+
+/** Validates a block's times and returns { startAt, endAt } as ISO strings. */
+export function checkBlockTimes(startAt: string | Date, endAt: string | Date): { startAt: string; endAt: string } {
+  const start = iso(startAt);
+  const end = iso(endAt);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw new DataError("Pick block times.", "invalid_input");
+  if (!(end.getTime() > start.getTime())) throw new DataError("A block must end after it starts.", "invalid_input");
+  return { startAt: start.toISOString(), endAt: end.toISOString() };
+}
+
+export function toBlock(r: Tables<"blocks">): Block {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    date: r.date,
+    startAt: r.start_at,
+    endAt: r.end_at,
+    orderIndex: r.order_index,
+    currentTaskId: r.current_task_id,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export function toBlockWithTasks(r: Tables<"blocks"> & { block_tasks: Array<Tables<"block_tasks"> & { tasks: Tables<"tasks"> & { steps: Pick<Tables<"steps">, "done" | "weight">[] | null } }> | null }): BlockWithTasks {
+  const tasks = (r.block_tasks ?? [])
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((bt) => toTaskSummary(bt.tasks));
+  return { ...toBlock(r), tasks };
+}
+
+export function toPomodoroSession(r: Tables<"pomodoro_sessions">): PomodoroSession {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    taskId: r.task_id,
+    blockId: r.block_id,
+    startedAt: r.started_at,
+    targetEndAt: r.target_end_at,
+    completedAt: r.completed_at,
+    durationSeconds: r.duration_seconds,
+    phase: r.phase === "break" ? "break" : "focus",
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}

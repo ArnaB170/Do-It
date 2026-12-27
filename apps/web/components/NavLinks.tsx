@@ -10,6 +10,7 @@ export function NavLinks() {
   );
   return (
     <nav className={ui.nav} aria-label="Main">
+      {link("/today", "Today", path.startsWith("/today"))}
       {link("/tasks", "Tasks", path.startsWith("/tasks"))}
       {link("/demo", "Demo", path.startsWith("/demo"))}
     </nav>
