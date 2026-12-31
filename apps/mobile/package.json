@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@do-it/data": "workspace:*",
+    "@do-it/planner": "workspace:*",
     "@do-it/scene-core": "workspace:*",
     "@do-it/themes": "workspace:*",
     "@expo/vector-icons": "^15.1.1",

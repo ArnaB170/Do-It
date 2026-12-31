@@ -24,6 +24,10 @@
 .listHead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; font-size: 13px; }
 .empty { color: var(--text-2); font-size: 13.5px; margin: 8px 0 12px; }
 .addRow { display: flex; gap: 8px; margin-top: 12px; }
+.pomodoro { display: flex; flex-direction: column; gap: 12px; }
+.pomodoroHeading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pomodoroHeading > div { display: flex; flex-direction: column; gap: 4px; }
+.pomodoroTime { color: var(--accent); font-size: 28px; font-variant-numeric: tabular-nums; }
 @media (max-width: 520px) {
   .titleInput { font-size: 20px; }
   .head { flex-direction: column; gap: 8px; }

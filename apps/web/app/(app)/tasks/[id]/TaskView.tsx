@@ -13,6 +13,7 @@ import { useToast } from "@/components/Toasts";
 import { IconBack, IconCheck, IconDown, IconPlus, IconTrash, IconUp, IconX } from "@/components/Icons";
 import ui from "@/app/ui.module.css";
 import { useSteps } from "./useSteps";
+import { Pomodoro } from "./Pomodoro";
 import s from "./task.module.css";
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
@@ -23,7 +24,7 @@ export function TaskView({ initial }: { initial: Task }) {
   const router = useRouter();
   const toast = useToast();
   const client = useMemo(() => getBrowserClient(), []);
-  const { steps, toggle, rename, add, remove, move } = useSteps(client, initial.id, initial.steps, toast);
+  const { steps, toggle, syncDone, rename, add, remove, move } = useSteps(client, initial.id, initial.steps, toast);
   const [title, setTitle] = useState(initial.title);
   const savedTitle = useRef(initial.title);
   const [draft, setDraft] = useState("");
@@ -97,6 +98,7 @@ export function TaskView({ initial }: { initial: Task }) {
 
       <div className={s.grid}>
         <section className={s.stage} aria-label="Progress scene">
+          <Pomodoro taskId={initial.id} steps={steps} onAdvanced={(stepId) => { if (stepId) syncDone(stepId); }} />
           <div className={ui.sceneFrame}>
             {now ? (
               <ProgressScene config={themeConfig(initial.themeId)} title={title} steps={sceneSteps} deadline={deadline} now={now} className={ui.scene} />

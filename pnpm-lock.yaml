@@ -20,6 +20,9 @@ importers:
       '@do-it/data':
         specifier: workspace:*
         version: link:../../packages/data
+      '@do-it/planner':
+        specifier: workspace:*
+        version: link:../../packages/planner
       '@do-it/scene-core':
         specifier: workspace:*
         version: link:../../packages/scene-core

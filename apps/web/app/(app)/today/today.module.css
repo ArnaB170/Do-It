@@ -3,9 +3,40 @@
 .card { max-width: 760px; }
 
 .blockList { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.blockRow { display: flex; align-items: center; gap: 12px; }
+.blockCard { --block-glow: var(--theme-glow, rgba(217, 178, 111, 0.14)); padding: 12px; border-radius: 11px; border: 1px solid color-mix(in srgb, var(--block-glow), transparent 45%); background: linear-gradient(120deg, var(--block-glow), transparent 62%), var(--surface); box-shadow: 0 0 20px color-mix(in srgb, var(--block-glow), transparent 55%); }
+.urgency_now { box-shadow: 0 0 24px color-mix(in srgb, var(--block-glow), transparent 32%); }
+.urgency_soon { border-color: color-mix(in srgb, var(--warn), transparent 60%); }
+.urgency_overdue { border-color: color-mix(in srgb, var(--bad), transparent 48%); }
+.blockHead { display: flex; align-items: center; gap: 12px; }
 .blockTime { font-size: 13.5px; color: var(--text-2); min-width: 118px; }
-.now { font-size: 12px; color: var(--accent); padding: 3px 8px; border-radius: 999px; background: rgba(217, 178, 111, 0.12); border: 1px solid rgba(217, 178, 111, 0.3); }
+.urgencyBadge, .doingNow { font-size: 11px; color: var(--text-2); padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,0.04); border: 1px solid var(--border-strong); }
+.urgencyBadge[data-urgency="now"] { color: var(--good); border-color: rgba(143,191,138,0.35); background: rgba(143,191,138,0.1); }
+.urgencyBadge[data-urgency="soon"] { color: var(--warn); border-color: rgba(217,178,111,0.35); background: rgba(217,178,111,0.1); }
+.urgencyBadge[data-urgency="overdue"] { color: var(--bad); border-color: rgba(224,138,120,0.35); background: rgba(224,138,120,0.1); }
+.miniTasks { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.miniTask { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; }
+.miniTask[data-current="true"] { background: rgba(217,178,111,0.1); box-shadow: inset 0 0 0 1px rgba(217,178,111,0.24); }
+.miniTaskTitle { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; color: var(--text); text-decoration: none; font-size: 13.5px; }
+.miniTaskTitle:hover { color: var(--accent); }
+.miniTaskTitle small { color: var(--text-3); font-size: 11.5px; }
+.doingNow { color: var(--accent); border-color: rgba(217,178,111,0.3); background: rgba(217,178,111,0.1); white-space: nowrap; }
+.doNowButton { border: 1px solid var(--border-strong); background: var(--elevated); color: var(--text-2); border-radius: 7px; padding: 5px 8px; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.doNowButton:hover:not(:disabled) { color: var(--accent); border-color: rgba(217,178,111,0.45); }
+.doNowButton:disabled { opacity: 0.55; cursor: wait; }
+.noMiniTasks { color: var(--text-3); font-size: 12px; margin: 10px 0 0; }
+.surfaceList { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.surfaceRow { display: flex; align-items: center; gap: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.surfaceTask { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 3px; }
+.surfaceTitle { color: var(--text); font-size: 13.5px; font-weight: 550; text-decoration: none; }
+.surfaceTitle:hover { color: var(--accent); }
+.surfaceMeta { color: var(--text-3); font-size: 11.5px; }
+.keepToday { color: var(--good); font-size: 11.5px; white-space: nowrap; border: 1px solid rgba(143,191,138,0.25); border-radius: 7px; background: rgba(143,191,138,0.08); padding: 6px 8px; cursor: pointer; }
+.keepToday:disabled { opacity: 0.6; cursor: wait; }
+.moveDate { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.moveDate input { color-scheme: dark; max-width: 142px; min-height: 34px; padding: 4px 7px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--elevated); color: var(--text); font: inherit; }
+.moveDate input:disabled { opacity: 0.6; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (max-width: 640px) { .surfaceRow { align-items: flex-start; flex-wrap: wrap; } .surfaceTask { flex-basis: calc(100% - 4px); } .moveDate { margin-left: auto; } }
 
 .fieldset { border: 0; padding: 0; margin: 0 0 14px; }
 .fieldset legend { margin-bottom: 8px; }

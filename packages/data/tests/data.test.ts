@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DataError, addStep, addTaskToBlock, completePomodoro, createBlock, createTask, deleteStep, getActivePomodoro, getBlocksForDate, getBlockWithTasks,
+  DataError, addStep, addTaskToBlock, completePomodoro, completePomodoroAndAdvance, createBlock, createTask, deleteStep, getActivePomodoro, getBlocksForDate, getBlocksWithTasksForDate, getBlockWithTasks,
   getPomodoroHistory, getTask, getTasks, getUnfinishedFromPreviousDays, getWeeklyMainItems, progressOf, reorderBlockTasks, reorderSteps, removeTaskFromBlock,
   setCurrentTask, setDeadlineTbd, startPomodoro, toggleStep, updateBlock, updateStep, updateTask, validateNewTask,
 } from "../src";
@@ -147,6 +147,19 @@ describe("blocks", () => {
     expect(await getBlockWithTasks(missing.client, "nope")).toBeNull();
   });
 
+  it("gets a date's blocks with ordered mini-tasks in one query", async () => {
+    const data = [{ ...blockRow, block_tasks: [
+      { block_id: "b1", task_id: "t1", order_index: 1, tasks: { ...taskRow, id: "t1", steps: [{ done: false, weight: 1 }] } },
+      { block_id: "b1", task_id: "t0", order_index: 0, tasks: { ...taskRow, id: "t0", steps: [{ done: true, weight: 1 }] } },
+    ] }];
+    const { client, calls } = fakeClient(() => ({ data, error: null }));
+    const blocks = await getBlocksWithTasksForDate(client, "2026-12-28");
+    expect(blocks[0].tasks.map((task) => task.id)).toEqual(["t0", "t1"]);
+    expect(blocks[0].tasks[0].progress).toBe(1);
+    expect(calls[0].chain[0]).toEqual(["select", [expect.stringContaining("block_tasks")]]);
+    expect(calls[0].chain[1]).toEqual(["eq", ["date", "2026-12-28"]]);
+  });
+
   it("createBlock calls the transactional RPC", async () => {
     const { client, calls } = fakeClient(() => ({ data: "b-new", error: null }));
     const id = await createBlock(client, { date: " 2026-12-28 ", startAt: "2026-12-28T09:00:00Z", endAt: "2026-12-28T11:00:00Z", taskIds: ["t1", "t2"] });
@@ -191,7 +204,7 @@ describe("blocks", () => {
 describe("pomodoro", () => {
   it("startPomodoro validates and inserts", async () => {
     const { client, calls } = fakeClient(() => ({ data: pomoRow, error: null }));
-    const p = await startPomodoro(client, { taskId: "t1", targetEndAt: "2026-12-28T09:25:00Z", durationSeconds: 1500 });
+    const p = await startPomodoro(client, { taskId: "t1", startedAt: "2026-12-28T09:00:00Z", targetEndAt: "2026-12-28T09:25:00Z", durationSeconds: 1500 });
     expect(p.phase).toBe("focus");
     expect(calls[0].table).toBe("pomodoro_sessions");
     expect(calls[0].chain[0]).toEqual(["insert", [expect.objectContaining({ duration_seconds: 1500, phase: "focus", task_id: "t1" })]]);
@@ -221,10 +234,28 @@ describe("pomodoro", () => {
 
 describe("weekly + carry-over", () => {
   it("getWeeklyMainItems scopes by the week window", async () => {
-    const { client, calls } = fakeClient(() => ({ data: [{ ...taskRow, is_weekly_main: true }], error: null }));
-    const [t] = await getWeeklyMainItems(client, "2026-12-14");
-    expect(t.isWeeklyMain).toBe(true);
+    const inWeek = { ...taskRow, id: "in-week", is_weekly_main: true, deadline_end: "2026-12-17T18:00:00Z" };
+    const outOfWeek = { ...taskRow, id: "out-of-week", is_weekly_main: true, deadline_end: "2027-01-05T18:00:00Z" };
+    const undated = { ...taskRow, id: "undated", is_weekly_main: true, deadline_tbd: true, deadline_end: "2099-12-31T00:00:00Z" };
+    const { client, calls } = fakeClient(() => ({ data: [inWeek, outOfWeek, undated], error: null }));
+    const items = await getWeeklyMainItems(client, "2026-12-14");
+    expect(items.map((item) => item.id)).toEqual(["in-week", "undated"]);
+    expect(items[0].isWeeklyMain).toBe(true);
+    expect(items[1].deadlineTbd).toBe(true);
     expect(calls[0].chain[1]).toEqual(["eq", ["is_weekly_main", true]]);
+  });
+
+  it("can scope the active pomodoro to one task", async () => {
+    const { client, calls } = fakeClient(() => ({ data: pomoRow, error: null }));
+    await getActivePomodoro(client, "t1");
+    expect(calls[0].chain).toContainEqual(["eq", ["task_id", "t1"]]);
+  });
+
+  it("atomically finishes a focus session and returns the completed and next steps", async () => {
+    const { client, calls } = fakeClient(() => ({ data: [{ completed_step_id: "s1", next_step_id: "s2" }], error: null }));
+    await expect(completePomodoroAndAdvance(client, "p1")).resolves.toEqual({ completedStepId: "s1", nextStepId: "s2" });
+    expect(calls[0].rpc).toBe("finish_pomodoro_and_advance");
+    expect(calls[0].args).toEqual({ p_session_id: "p1" });
   });
 
   it("getUnfinishedFromPreviousDays skips completed tasks and flattens block context", async () => {
@@ -239,5 +270,16 @@ describe("weekly + carry-over", () => {
     expect(out.map((u) => u.id)).toEqual(["t-open"]);
     expect(out[0]).toMatchObject({ fromDate: "2026-12-27", fromBlockId: "b-x", blockStartAt: "2026-12-27T09:00:00Z" });
     expect(calls[0].chain[0]).toEqual(["select", [expect.stringContaining("blocks!inner")]]);
+  });
+
+  it("does not nag for carry-over tasks already moved to a future date or marked TBA", async () => {
+    const alreadyMoved = { ...taskRow, id: "t-moved", deadline_end: "2026-12-30T18:00:00Z", steps: [{ done: false, weight: 1 }] };
+    const tbd = { ...taskRow, id: "t-tbd", deadline_tbd: true, steps: [{ done: false, weight: 1 }] };
+    const data = [alreadyMoved, tbd].map((task) => ({
+      blocks: { date: "2026-12-27", start_at: "2026-12-27T09:00:00Z", id: "b-old" },
+      tasks: task,
+    }));
+    const { client } = fakeClient(() => ({ data, error: null }));
+    expect(await getUnfinishedFromPreviousDays(client, "2026-12-28")).toEqual([]);
   });
 });

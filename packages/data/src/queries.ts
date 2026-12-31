@@ -197,6 +197,17 @@ export async function getBlocksForDate(client: DoItClient, date: string): Promis
   return (data ?? []).map(toBlock);
 }
 
+/** All blocks for a local calendar date, with their ordered mini-tasks and progress. */
+export async function getBlocksWithTasksForDate(client: DoItClient, date: string): Promise<BlockWithTasks[]> {
+  const { data, error } = await client
+    .from("blocks")
+    .select("*, block_tasks(*, tasks(*, steps(done, weight)))")
+    .eq("date", checkDate(date))
+    .order("order_index", { ascending: true });
+  if (error) fail("load your blocks", error);
+  return (data ?? []).map(toBlockWithTasks);
+}
+
 /** One block with its mini-tasks (ordered), or null if it is not yours. */
 export async function getBlockWithTasks(client: DoItClient, blockId: string): Promise<BlockWithTasks | null> {
   const { data, error } = await client
@@ -298,15 +309,27 @@ export async function completePomodoro(client: DoItClient, id: string, completed
   return toPomodoroSession(data);
 }
 
+/** Completes a focus session and marks its first undone task step done atomically. */
+export async function completePomodoroAndAdvance(
+  client: DoItClient,
+  id: string,
+): Promise<{ completedStepId: string | null; nextStepId: string | null }> {
+  const { data, error } = await client.rpc("finish_pomodoro_and_advance", { p_session_id: id });
+  if (error) fail("finish the focus session", error);
+  const result = data?.[0];
+  return { completedStepId: result?.completed_step_id ?? null, nextStepId: result?.next_step_id ?? null };
+}
+
 /** The user's most recent running pomodoro (not completed yet), or null. */
-export async function getActivePomodoro(client: DoItClient): Promise<PomodoroSession | null> {
-  const { data, error } = await client
+export async function getActivePomodoro(client: DoItClient, taskId?: string): Promise<PomodoroSession | null> {
+  let query = client
     .from("pomodoro_sessions")
     .select("*")
     .is("completed_at", null)
     .order("started_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .limit(1);
+  if (taskId) query = query.eq("task_id", taskId);
+  const { data, error } = await query.maybeSingle();
   if (error) fail("load the pomodoro", error);
   return data ? toPomodoroSession(data) : null;
 }
@@ -327,18 +350,18 @@ export async function getPomodoroHistory(client: DoItClient, taskId: string): Pr
 /* Weekly main items + TBD + carry-over                              */
 /* ---------------------------------------------------------------- */
 
-/** Weekly main-things items for the week containing `weekStart` (inclusive). */
+/** Weekly main-things items for the week containing `weekStart`, including undated (TBA) items. */
 export async function getWeeklyMainItems(client: DoItClient, weekStart: string): Promise<TaskSummary[]> {
   const weekEnd = addDays(weekStart, 7);
   const { data, error } = await client
     .from("tasks")
     .select("*, steps(done, weight)")
     .eq("is_weekly_main", true)
-    .gte("deadline_end", weekStart)
-    .lt("deadline_end", weekEnd)
     .order("deadline_end", { ascending: true });
   if (error) fail("load your weekly main things", error);
-  return (data ?? []).map(toTaskSummary);
+  return (data ?? [])
+    .map(toTaskSummary)
+    .filter((task) => task.deadlineTbd || (toDateString(new Date(task.deadlineEnd)) >= weekStart && toDateString(new Date(task.deadlineEnd)) < weekEnd));
 }
 
 export async function setDeadlineTbd(client: DoItClient, taskId: string, deadlineTbd: boolean): Promise<TaskBase> {
@@ -365,9 +388,14 @@ export async function getUnfinishedFromPreviousDays(client: DoItClient, today: s
     tasks: Tables<"tasks"> & { steps: Pick<Tables<"steps">, "done" | "weight">[] | null };
   }>;
   const out: UnfinishedTask[] = [];
+  const seenTaskIds = new Set<string>();
   for (const r of rows) {
     const summary = toTaskSummary(r.tasks);
-    if (summary.completedAt) continue; // finished; not carry-over
+    if (summary.completedAt || summary.deadlineTbd || seenTaskIds.has(summary.id)) continue; // finished, waiting for a date, or already listed
+    // Once a carried task has been given a future deadline, it is no longer a
+    // daily carry-over prompt. Date-only comparison matches the planner's day key.
+    if (toDateString(new Date(summary.deadlineEnd)) >= today) continue;
+    seenTaskIds.add(summary.id);
     out.push({
       ...summary,
       fromDate: r.blocks.date,

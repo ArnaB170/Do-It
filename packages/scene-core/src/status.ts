@@ -10,6 +10,35 @@ export interface PaceStatus {
   tone: PaceTone;
 }
 
+export type BlockUrgencyKind = "now" | "soon" | "overdue" | "later";
+
+export interface BlockUrgency {
+  kind: BlockUrgencyKind;
+  label: string;
+  tone: PaceTone;
+}
+
+const BLOCK_LABELS: Record<BlockUrgencyKind, string> = {
+  now: "Now",
+  soon: "Soon",
+  overdue: "Overdue",
+  later: "Later",
+};
+
+/**
+ * Urgency of a block from its time range alone (pure; web + mobile).
+ * - `overdue` — the block's end has passed;
+ * - `now` — the block is happening right now (start ≤ now ≤ end);
+ * - `soon` — it starts within `windowMs` (default 30 min);
+ * - `later` — everything else.
+ */
+export function blockUrgency(start: Date, end: Date, now: Date, windowMs = 30 * 60_000): BlockUrgency {
+  const t = now.getTime();
+  const kind: BlockUrgencyKind = t > end.getTime() ? "overdue" : t >= start.getTime() ? "now" : start.getTime() - t <= windowMs ? "soon" : "later";
+  const tone: PaceTone = kind === "overdue" ? "bad" : kind === "soon" ? "warn" : "good";
+  return { kind, label: BLOCK_LABELS[kind], tone };
+}
+
 const LABELS: Record<PaceKind, string> = {
   complete: "Complete",
   overdue: "Past the deadline",

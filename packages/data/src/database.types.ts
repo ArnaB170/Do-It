@@ -161,6 +161,7 @@ export type Database = {
           completed_at: string | null;
           duration_seconds: number;
           phase: string;
+          completed_step_id: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -174,6 +175,7 @@ export type Database = {
           completed_at?: string | null;
           duration_seconds: number;
           phase?: string;
+          completed_step_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -187,6 +189,7 @@ export type Database = {
           completed_at?: string | null;
           duration_seconds?: number;
           phase?: string;
+          completed_step_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -285,6 +288,10 @@ export type Database = {
       reorder_block_tasks: {
         Args: { p_block_id: string; p_task_ids: string[] };
         Returns: undefined;
+      };
+      finish_pomodoro_and_advance: {
+        Args: { p_session_id: string };
+        Returns: { completed_step_id: string | null; next_step_id: string | null }[];
       };
     };
     Enums: { [_ in never]: never };

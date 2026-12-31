@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { derive, formatTimeLeft, paceStatus, timeLeft } from "../src";
+import { blockUrgency, derive, formatTimeLeft, paceStatus, timeLeft } from "../src";
 
 const start = new Date("2026-01-01T00:00:00Z");
 const end = new Date("2026-01-11T00:00:00Z");
@@ -14,6 +14,24 @@ describe("paceStatus", () => {
     expect(paceStatus(derive(steps(2, 10), { start, end }, at(5)))).toMatchObject({ kind: "falling-behind", tone: "bad" });
     expect(paceStatus(derive(steps(2, 10), { start, end }, at(12))).kind).toBe("overdue");
     expect(paceStatus(derive(steps(10, 10), { start, end }, at(12)))).toMatchObject({ kind: "complete", label: "Complete", tone: "good" });
+  });
+});
+
+describe("blockUrgency", () => {
+  const startAt = new Date("2026-01-01T10:00:00Z");
+  const endAt = new Date("2026-01-01T11:00:00Z");
+
+  it("classifies current, soon, later, and elapsed blocks", () => {
+    expect(blockUrgency(startAt, endAt, new Date("2026-01-01T10:30:00Z"))).toMatchObject({ kind: "now", tone: "good" });
+    expect(blockUrgency(startAt, endAt, new Date("2026-01-01T09:30:00Z"))).toMatchObject({ kind: "soon", tone: "warn" });
+    expect(blockUrgency(startAt, endAt, new Date("2026-01-01T09:00:00Z"))).toMatchObject({ kind: "later", label: "Later" });
+    expect(blockUrgency(startAt, endAt, new Date("2026-01-01T11:00:00.001Z"))).toMatchObject({ kind: "overdue", tone: "bad" });
+  });
+
+  it("includes boundaries and supports a custom soon window", () => {
+    expect(blockUrgency(startAt, endAt, startAt).kind).toBe("now");
+    expect(blockUrgency(startAt, endAt, endAt).kind).toBe("now");
+    expect(blockUrgency(startAt, endAt, new Date("2026-01-01T09:00:00Z"), 60 * 60_000).kind).toBe("soon");
   });
 });
 

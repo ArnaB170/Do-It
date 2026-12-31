@@ -17,6 +17,7 @@ import { FocusSheet } from "@/components/FocusSheet";
 import { StepRow } from "@/components/StepRow";
 import { SceneView, type SceneStep } from "@/components/SceneView";
 import { WallpaperButton } from "@/components/WallpaperButton";
+import { PomodoroTimer } from "@/components/PomodoroTimer";
 import { unpinLiveWallpaperTask, usePinnedLiveTaskId } from "@/lib/live-wallpaper";
 import { cancelTaskReminders, syncSingleTaskReminders } from "@/lib/notifications";
 import { colors, font, radius, space, toneColor } from "@/lib/theme";
@@ -73,7 +74,7 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
   const pinnedLiveTaskId = usePinnedLiveTaskId();
   const { prefs } = useFocusPrefs();
   const now = useNow(prefs.calmMode || prefs.hideTimer ? 60_000 : 1000);
-  const { steps, toggle, rename, add, remove } = useSteps(supabase, task.id, task.steps as Step[], toast.error);
+  const { steps, toggle, syncDone, rename, add, remove } = useSteps(supabase, task.id, task.steps as Step[], toast.error);
   const [next, setNext] = useState("");
   const addRef = useRef<TextInputInstance>(null);
 
@@ -298,6 +299,8 @@ function TaskView({ task, refreshing, onRefresh, onSaved }: { task: Task; refres
             </View>
           </View>
         </Card>
+
+        <PomodoroTimer taskId={task.id} steps={steps} onAdvanced={(stepId) => { if (stepId) syncDone(stepId); }} />
 
         {!d.finale && (
           <Button

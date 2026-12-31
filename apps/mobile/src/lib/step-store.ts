@@ -20,6 +20,7 @@ export interface StepStore {
   subscribe(listener: () => void): () => void;
   reset(steps: Step[]): void;
   toggle(id: string, done: boolean): Promise<void>;
+  syncDone(id: string): void;
   rename(id: string, label: string): Promise<void>;
   add(label: string): Promise<void>;
   remove(id: string): Promise<void>;
@@ -47,6 +48,14 @@ export function createStepStore(
     get: () => steps,
     subscribe(l) { listeners.add(l); return () => { listeners.delete(l); }; },
     reset(next) { versions.clear(); set(next); },
+
+    syncDone(id) {
+      const step = steps.find((candidate) => candidate.id === id);
+      if (step) {
+        bump(id);
+        patch(id, { done: true, completedAt: new Date().toISOString() });
+      }
+    },
 
     async toggle(id, done) {
       const step = steps.find((s) => s.id === id);

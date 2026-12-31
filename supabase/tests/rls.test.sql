@@ -100,6 +100,34 @@ do $$ begin
   assert (select phase from public.pomodoro_sessions) = 'focus', 'default phase';
 end $$;
 
+-- Finishing a focus session advances only the first undone step, once.
+insert into public.pomodoro_sessions (task_id, target_end_at, duration_seconds)
+values (:'weekly_task', now() - interval '1 minute', 1)
+returning id as completed_focus_id \gset
+do $$
+declare
+  session_id uuid;
+  completed_id uuid;
+  next_id uuid;
+  repeated_completed_id uuid;
+  repeated_next_id uuid;
+  v_task_id uuid;
+begin
+  select t.id into v_task_id from public.tasks t where t.title = 'Weekly main thing';
+  select p.id into session_id from public.pomodoro_sessions p where p.task_id = v_task_id and p.duration_seconds = 1;
+  assert session_id is not null, 'test focus session exists';
+  select completed_step_id, next_step_id into completed_id, next_id
+    from public.finish_pomodoro_and_advance(session_id);
+  assert (select done from public.steps where id = completed_id) = true, 'pomodoro completes the first undone step';
+  assert (select label from public.steps where id = completed_id) = 'a', 'pomodoro advances in step order';
+  assert (select label from public.steps where id = next_id) = 'b', 'pomodoro returns the next undone step';
+  assert (select completed_step_id from public.pomodoro_sessions where id = session_id) = completed_id, 'completed step is recorded on the session';
+  select completed_step_id, next_step_id into repeated_completed_id, repeated_next_id
+    from public.finish_pomodoro_and_advance(session_id);
+  assert (select count(*) from public.steps s where s.task_id = v_task_id and s.done) = 1, 'retrying finish does not advance a second step';
+  assert repeated_completed_id = completed_id, 'retry returns the original completed step';
+end $$;
+
 -- blocks stay user-scoped: Bob sees none of this and cannot attach to Alice's block
 -- ---- as Bob ----
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
@@ -142,7 +170,7 @@ end $$;
 reset role;
 do $$ begin
   assert (select count(*) from public.tasks) = 3, 'alice''s tasks survived bob';
-  assert (select count(*) from public.steps where done) = 2, 'bob changed nothing';
+  assert (select count(*) from public.steps where done) = 3, 'bob changed nothing';
   assert (select count(*) from public.steps where label = 'sneaky') = 0, 'no sneaky step';
   assert (select count(*) from public.blocks) = 1, 'no extra block created';
 end $$;
@@ -167,6 +195,11 @@ do $$ begin
   begin
     perform public.set_block_current_task(gen_random_uuid(), gen_random_uuid());
     raise exception 'anon called set_block_current_task';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.finish_pomodoro_and_advance(gen_random_uuid());
+    raise exception 'anon called finish_pomodoro_and_advance';
   exception when insufficient_privilege then null;
   end;
 end $$;
