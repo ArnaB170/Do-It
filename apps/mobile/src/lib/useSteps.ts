@@ -14,5 +14,5 @@ export function useSteps(client: DoItClient, taskId: string, initial: Step[], on
   useEffect(() => { store.reset(initial); }, [initial, store]);
 
   const steps = useSyncExternalStore(store.subscribe, store.get, store.get);
-  return { steps, toggle: store.toggle, rename: store.rename, add: store.add, remove: store.remove };
+  return { steps, toggle: store.toggle, syncDone: store.syncDone, rename: store.rename, add: store.add, remove: store.remove };
 }

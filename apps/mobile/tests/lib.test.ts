@@ -72,6 +72,13 @@ describe("optimistic step store", () => {
     expect(store.get()[0]).toMatchObject({ done: true, completedAt: "2026-01-02T00:00:00Z" });
   });
 
+  it("syncs a step completed by the atomic pomodoro finish without a second request", () => {
+    const store = createStepStore(client, "t1", [step("a"), step("b", false, 1)], () => {});
+    store.syncDone("a");
+    expect(store.get()[0]).toMatchObject({ done: true });
+    expect(store.get()[1].done).toBe(false);
+  });
+
   it("rolls back and reports a friendly error when a save fails", async () => {
     const onError = vi.fn();
     const ops = { toggleStep: vi.fn(async () => { throw new DataError("Could not update the step. Please try again."); }) } as unknown as StepOps;

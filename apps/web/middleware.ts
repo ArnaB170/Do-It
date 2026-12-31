@@ -7,5 +7,5 @@ export function middleware(request: NextRequest) {
 
 export const config = {
   // /demo and static assets never touch auth.
-  matcher: ["/", "/tasks/:path*", "/account/:path*", "/sign-in", "/auth/:path*"],
+  matcher: ["/", "/today/:path*", "/tasks/:path*", "/account/:path*", "/sign-in", "/auth/:path*"],
 };

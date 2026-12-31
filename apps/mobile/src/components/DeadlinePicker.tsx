@@ -4,7 +4,7 @@ import { Feather } from "@expo/vector-icons";
 import { colors, font, radius, space } from "@/lib/theme";
 
 /** Native date + time pickers: inline compact pickers on iOS, system dialogs on Android. */
-export function DeadlinePicker({ value, onChange, minimumDate }: { value: Date; onChange: (d: Date) => void; minimumDate?: Date }) {
+export function DeadlinePicker({ value, onChange, minimumDate, maximumDate }: { value: Date; onChange: (d: Date) => void; minimumDate?: Date; maximumDate?: Date }) {
   // Combine the picked part (date or time) with the other part of the current value.
   const merge = (picked: Date, part: "date" | "time") => {
     const next = new Date(value);
@@ -21,6 +21,7 @@ export function DeadlinePicker({ value, onChange, minimumDate }: { value: Date; 
           mode="date"
           display="compact"
           minimumDate={minimumDate}
+          maximumDate={maximumDate}
           themeVariant="dark"
           accentColor={colors.accent}
           onValueChange={(_, d) => merge(d, "date")}
@@ -45,6 +46,7 @@ export function DeadlinePicker({ value, onChange, minimumDate }: { value: Date; 
       mode,
       is24Hour: false,
       minimumDate: mode === "date" ? minimumDate : undefined,
+      maximumDate: mode === "date" ? maximumDate : undefined,
       onValueChange: (_, d) => merge(d, mode),
     });
 

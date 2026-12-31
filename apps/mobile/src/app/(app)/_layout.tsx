@@ -82,6 +82,7 @@ export default function AppLayout() {
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="new" options={{ title: "New task", presentation: "modal" }} />
+      <Stack.Screen name="week" options={{ title: "This week" }} />
       <Stack.Screen name="task/[id]" options={{ title: "" }} />
     </Stack>
   );

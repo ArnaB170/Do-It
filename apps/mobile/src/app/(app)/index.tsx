@@ -3,8 +3,9 @@ import { ActivityIndicator, Alert, FlatList, Linking, Pressable, RefreshControl,
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Link, router, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
-import { getTasks, updateTask, type TaskSummary } from "@do-it/data";
-import { formatTimeLeft, timeLeft } from "@do-it/scene-core";
+import { getBlocksWithTasksForDate, getTasks, getUnfinishedFromPreviousDays, getWeeklyMainItems, setCurrentTask, toDateString, updateTask, type BlockWithTasks, type TaskSummary, type UnfinishedTask } from "@do-it/data";
+import { blockUrgency, formatTimeLeft, timeLeft } from "@do-it/scene-core";
+import { themes } from "@do-it/themes";
 import { supabase } from "@/lib/supabase";
 import { useSession } from "@/lib/session";
 import { useToast } from "@/lib/toast";
@@ -19,6 +20,7 @@ import { Button, Card, Eyebrow, IconButton, Pill, ProgressBar } from "@/componen
 import { Logo } from "@/components/Logo";
 import { FocusSettingsModal } from "@/components/FocusSettingsModal";
 import { NotificationSettingsModal } from "@/components/NotificationSettingsModal";
+import { DeadlinePicker } from "@/components/DeadlinePicker";
 import { colors, font, radius, space } from "@/lib/theme";
 
 type ListEntry =
@@ -39,13 +41,20 @@ export default function Tasks() {
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [pickedReason, setPickedReason] = useState<string>("");
   const [tasks, setTasks] = useState<TaskSummary[] | null>(null);
+  const [weeklyCount, setWeeklyCount] = useState(0);
+  const [weeklyPreview, setWeeklyPreview] = useState<TaskSummary[]>([]);
+  const [blocks, setBlocks] = useState<BlockWithTasks[]>([]);
+  const [carryOver, setCarryOver] = useState<UnfinishedTask[]>([]);
+  const [currentByBlock, setCurrentByBlock] = useState<Map<string, string | null>>(new Map());
+  const [savingTaskId, setSavingTaskId] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [weekLoadReady, setWeekLoadReady] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const now = useNow(focusPrefs.calmMode || focusPrefs.hideTimer ? 60_000 : 30_000);
 
   const reminderTasks = useMemo<ReminderTask[]>(
     () =>
-      (tasks ?? []).map((t) => ({
+      (tasks ?? []).filter((t) => !t.isWeeklyMain).map((t) => ({
         id: t.id,
         title: t.title,
         deadlineEnd: t.deadlineEnd,
@@ -56,17 +65,43 @@ export default function Tasks() {
     [tasks],
   );
 
+  const dateTimeTasks = useMemo(() => {
+    const seen = new Set<string>();
+    return [...(tasks ?? [])].filter((task) => {
+      if (seen.has(task.id)) return false;
+      seen.add(task.id);
+      return !task.completedAt && !task.isWeeklyMain;
+    });
+  }, [tasks]);
+  const visibleTasks = useMemo(() => tasks ?? [], [tasks]);
+
   const load = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
     try {
-      const nextTasks = await getTasks(supabase);
-      setTasks(nextTasks);
+      const today = toDateString(new Date());
+      const monday = new Date();
+      monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+      const weekStart = toDateString(monday);
+      const [nextTasks, nextBlocks, nextCarryOver, nextWeekly] = await Promise.all([
+        getTasks(supabase),
+        getBlocksWithTasksForDate(supabase, today),
+        getUnfinishedFromPreviousDays(supabase, today),
+        getWeeklyMainItems(supabase, weekStart),
+      ]);
+      const datedWeekly = nextWeekly.filter((task) => !task.deadlineTbd);
+      setWeeklyCount(datedWeekly.length);
+      setWeeklyPreview(datedWeekly);
+      setWeekLoadReady(true);
+      setTasks(nextTasks.filter((task) => !task.isWeeklyMain || task.deadlineTbd));
+      setBlocks(nextBlocks);
+      setCarryOver(nextCarryOver);
+      setCurrentByBlock(new Map(nextBlocks.map((block) => [block.id, block.currentTaskId])));
       setFailed(false);
-      if (pinnedLiveTaskId && !nextTasks.some((t) => t.id === pinnedLiveTaskId)) {
+      if (pinnedLiveTaskId && !nextTasks.some((t) => t.id === pinnedLiveTaskId && (!t.isWeeklyMain || t.deadlineTbd))) {
         void unpinLiveWallpaperTask().catch(() => {});
       }
       void syncAllTaskReminders(
-        nextTasks.map((t) => ({
+        nextTasks.filter((t) => !t.isWeeklyMain || t.deadlineTbd).map((t) => ({
           id: t.id,
           title: t.title,
           deadlineEnd: t.deadlineEnd,
@@ -76,6 +111,7 @@ export default function Tasks() {
         })),
       ).catch(() => {});
     } catch (e) {
+      setWeekLoadReady(false);
       setFailed(true);
       toast.error(e instanceof Error ? e.message : "Could not load your tasks.");
     } finally {
@@ -91,6 +127,54 @@ export default function Tasks() {
       { text: "Cancel", style: "cancel" },
       { text: "Sign out", style: "destructive", onPress: () => { signOut().catch(() => toast.error("Could not sign out. Please try again.")); } },
     ]);
+  };
+
+  const chooseCurrentTask = async (blockId: string, taskId: string) => {
+    setSavingTaskId(taskId);
+    try {
+      await setCurrentTask(supabase, blockId, taskId);
+      setCurrentByBlock((previous) => new Map(previous).set(blockId, taskId));
+      toast.info("Set as the task to focus on now.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update the block.");
+    } finally {
+      setSavingTaskId(null);
+    }
+  };
+
+  const moveCarryOver = async (task: UnfinishedTask, deadlineEnd: Date) => {
+    try {
+      await updateTask(supabase, task.id, { deadlineEnd });
+      setCarryOver((current) => current.filter((item) => item.id !== task.id));
+      toast.info(`Moved “${task.title}” to ${deadlineEnd.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}.`);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not reschedule the task.");
+    }
+  };
+
+  const keepCarryOverToday = async (task: UnfinishedTask) => {
+    const deadlineEnd = new Date(now);
+    deadlineEnd.setHours(23, 59, 59, 999);
+    try {
+      await updateTask(supabase, task.id, { deadlineEnd });
+      setCarryOver((current) => current.filter((item) => item.id !== task.id));
+      toast.info(`Keeping “${task.title}” on today’s list.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not keep the task for today.");
+    }
+  };
+
+  const setTaskDeadline = async (task: TaskSummary, deadlineEnd: Date) => {
+    try {
+      await updateTask(supabase, task.id, { deadlineEnd, deadlineTbd: false });
+      const replaceTask = (current: TaskSummary[]) => current.map((item) => item.id === task.id ? { ...item, deadlineEnd: deadlineEnd.toISOString(), deadlineTbd: false, isWeeklyMain: false } : item);
+      setTasks((current) => current ? replaceTask(current) : current);
+      toast.info(`Added a date for “${task.title}”.`);
+      await load();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the deadline.");
+    }
   };
 
   const enableFromBanner = async () => {
@@ -132,14 +216,15 @@ export default function Tasks() {
     }
   };
 
-  const open = useMemo(() => tasks?.filter((t) => !t.completedAt) ?? [], [tasks]);
-  const done = useMemo(() => tasks?.filter((t) => t.completedAt) ?? [], [tasks]);
+  const needsDate = useMemo(() => visibleTasks.filter((t) => t.deadlineTbd && !t.completedAt), [visibleTasks]);
+  const open = useMemo(() => dateTimeTasks.filter((t) => !t.deadlineTbd), [dateTimeTasks]);
+  const done = useMemo(() => visibleTasks.filter((t) => t.completedAt), [visibleTasks]);
   const doneToday = useMemo(() => countCompletedToday(done, now), [done, now]);
-  const { focus, later } = useMemo(() => splitShortStack(open, pinnedLiveTaskId, 3), [open, pinnedLiveTaskId]);
+  const { focus, later } = useMemo(() => splitShortStack(open.filter((task) => !task.isWeeklyMain), pinnedLiveTaskId, 3), [open, pinnedLiveTaskId]);
   const pickedTask = useMemo(() => open.find((t) => t.id === pickedId) ?? null, [open, pickedId]);
 
   const handlePickForMe = () => {
-    const res = pickTaskForMe(open, now, pickedId);
+    const res = pickTaskForMe(open.filter((task) => !task.isWeeklyMain), now, pickedId);
     if (!res) return;
     setPickedId(res.task.id);
     setPickedReason(res.reason);
@@ -202,9 +287,126 @@ export default function Tasks() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(true)} tintColor={colors.accent} colors={[colors.accent]} progressBackgroundColor={colors.elevated} />}
           ListHeaderComponent={
             <>
-              <View style={styles.titleRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.title}>Your tasks</Text>
+              {weeklyPreview.length > 0 && (
+                <View style={styles.surfaceSection}>
+                  <View style={styles.surfaceHeading}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.surfaceTitle}>This week</Text>
+                      <Text style={styles.surfaceHint}>Your weekly main things; pick any for today&apos;s plan.</Text>
+                    </View>
+                    <Button label="Edit" variant="secondary" onPress={() => router.push("/week")} style={{ minHeight: 38, paddingHorizontal: space.md }} />
+                  </View>
+                  {weeklyPreview.map((task) => (
+                    <View key={task.id} style={[styles.surfaceCard, { borderColor: `${themeAccent(task.themeId)}55` }]}>
+                      <Link href={{ pathname: "/task/[id]", params: { id: task.id } }} asChild>
+                        <Pressable accessibilityRole="link"><Text style={styles.surfaceTaskTitle} numberOfLines={2}>{task.title}</Text></Pressable>
+                      </Link>
+                      <Text style={styles.surfaceHint}>{task.deadlineTbd ? "Date not known yet" : `Due ${formatDeadline(task.deadlineEnd)}`} · {task.doneCount}/{task.stepCount} steps done</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+              {carryOver.length > 0 && (
+                <View style={styles.surfaceSection}>
+                  <View style={styles.surfaceHeading}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.surfaceTitle}>Still on your list</Text>
+                      <Text style={styles.surfaceHint}>Keep these in today’s plan, or choose a later date.</Text>
+                    </View>
+                        <View style={styles.countPill}><Text style={styles.countPillText}>{carryOver.length}</Text></View>
+                  </View>
+                  {carryOver.map((task) => (
+                    <View key={task.id} style={[styles.surfaceCard, { borderColor: `${themeAccent(task.themeId)}55` }]}>
+                      <View style={styles.surfaceTaskTop}>
+                        <Link href={{ pathname: "/task/[id]", params: { id: task.id } }} asChild>
+                          <Pressable style={{ flex: 1 }} accessibilityRole="link">
+                            <Text style={styles.surfaceTaskTitle} numberOfLines={2}>{task.title}</Text>
+                          </Pressable>
+                        </Link>
+                        <Pressable onPress={() => void keepCarryOverToday(task)} accessibilityRole="button" accessibilityLabel={`Keep ${task.title} for today`} style={styles.keepTodayButton}>
+                          <Text style={styles.keepTodayText}>Keep for today</Text>
+                        </Pressable>
+                      </View>
+                      <Text style={styles.surfaceHint}>From {task.fromDate ?? "an earlier day"} · {task.doneCount}/{task.stepCount} steps done</Text>
+                      <PickNewDate label="Move to another day" onSave={(date) => void moveCarryOver(task, date)} minimumDate={tomorrow(now)} />
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {needsDate.length > 0 && (
+                <View style={styles.surfaceSection}>
+                  <View style={styles.surfaceHeading}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.surfaceTitle}>Needs a date</Text>
+                      <Text style={styles.surfaceHint}>Pick a due date when you know it. These stay out of today’s plan until then.</Text>
+                    </View>
+                    <Pill>{needsDate.length}</Pill>
+                  </View>
+                  {needsDate.map((task) => (
+                    <View key={task.id} style={[styles.surfaceCard, { borderColor: `${themeAccent(task.themeId)}55` }]}>
+                      <Link href={{ pathname: "/task/[id]", params: { id: task.id } }} asChild>
+                        <Pressable accessibilityRole="link">
+                          <Text style={styles.surfaceTaskTitle} numberOfLines={2}>{task.title}</Text>
+                        </Pressable>
+                      </Link>
+                      <Text style={styles.surfaceHint}>{task.doneCount}/{task.stepCount} steps done</Text>
+                      <PickNewDate label="Choose a date" onSave={(date) => void setTaskDeadline(task, date)} minimumDate={now} />
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {blocks.length > 0 && (
+                <View style={styles.timeline}>
+                  <View style={styles.timelineHead}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.timelineTitle}>Today&apos;s timeline</Text>
+                      <Text style={styles.timelineSub}>Your planned focus blocks</Text>
+                    </View>
+                    <Feather name="calendar" size={18} color={colors.accent} />
+                  </View>
+                  {blocks.map((block) => {
+                    const urgency = blockUrgency(new Date(block.startAt), new Date(block.endAt), now);
+                    const themeColor = block.tasks[0] ? themeAccent(block.tasks[0].themeId) : colors.accent;
+                    return (
+                      <View key={block.id} style={[styles.blockCard, { borderColor: `${themeColor}55`, backgroundColor: `${themeColor}0d` }]}>
+                        <View style={styles.blockTop}>
+                          <Text style={styles.blockTime}>{shortTime(block.startAt)}–{shortTime(block.endAt)}</Text>
+                          <View style={[styles.urgencyPill, { borderColor: `${urgencyColor(urgency.kind)}66`, backgroundColor: `${urgencyColor(urgency.kind)}18` }]}>
+                            <Text style={[styles.urgencyText, { color: urgencyColor(urgency.kind) }]}>{urgency.label}</Text>
+                          </View>
+                        </View>
+                        {block.tasks.length === 0 ? (
+                          <Text style={styles.blockEmpty}>No tasks assigned to this block yet.</Text>
+                        ) : block.tasks.map((task) => {
+                          const isCurrent = currentByBlock.get(block.id) === task.id;
+                          return (
+                            <View key={task.id} style={[styles.blockTask, isCurrent && styles.blockTaskCurrent]}>
+                              <Link href={{ pathname: "/task/[id]", params: { id: task.id } }} asChild>
+                                <Pressable style={styles.blockTaskLink} accessibilityRole="link">
+                                  <Text style={styles.blockTaskTitle} numberOfLines={1}>{task.title}</Text>
+                                  <Text style={styles.blockTaskMeta}>{task.doneCount}/{task.stepCount} steps · {pct(task.progress)}</Text>
+                                </Pressable>
+                              </Link>
+                              {isCurrent ? (
+                                <Pill tone="accent">Doing now</Pill>
+                              ) : !task.completedAt && (
+                                <Pressable accessibilityRole="button" onPress={() => void chooseCurrentTask(block.id, task.id)} disabled={savingTaskId === task.id} style={({ pressed }) => [styles.doNow, pressed && { opacity: 0.7 }]}>
+                                  <Text style={styles.doNowText}>{savingTaskId === task.id ? "Saving…" : "Do this now"}</Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          );
+                        })}
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+                <View style={styles.titleRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>Your tasks</Text>
                   {tasks && tasks.length > 0 && (
                     <Text style={styles.sub}>
                       {open.length} in progress
@@ -221,6 +423,7 @@ export default function Tasks() {
                     style={{ minHeight: 40, paddingHorizontal: space.md }}
                   />
                 )}
+                <Button label={weeklyCount ? `This week · ${weeklyCount}` : "This week"} variant="secondary" onPress={() => router.push("/week")} disabled={!weekLoadReady} icon={<Feather name="calendar" size={15} color={colors.text} />} style={{ minHeight: 40, paddingHorizontal: space.md }} />
                 {tasks && tasks.length > 0 && (
                   <Button label="New" onPress={() => router.push("/new")} icon={<Feather name="plus" size={16} color={colors.accentInk} />} style={{ minHeight: 40 }} />
                 )}
@@ -256,7 +459,7 @@ export default function Tasks() {
                     <Feather name="bell" size={18} color={colors.accent} />
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={styles.promptTitle}>Get deadline reminders?</Text>
-                      <Text style={styles.promptSub}>Only if you want them — we'll nudge you before tasks are due.</Text>
+                      <Text style={styles.promptSub}>Only if you want them — we&apos;ll nudge you before tasks are due.</Text>
                     </View>
                   </View>
                   <View style={styles.promptActions}>
@@ -270,11 +473,11 @@ export default function Tasks() {
           ListEmptyComponent={
             failed ? (
               <View style={styles.empty}>
-                <Text style={styles.emptyTitle}>Couldn't load your tasks</Text>
+                <Text style={styles.emptyTitle}>Couldn&apos;t load your tasks</Text>
                 <Text style={styles.emptyText}>Check your connection, then pull down to try again.</Text>
                 <Button label="Try again" variant="secondary" onPress={() => load(true)} />
               </View>
-            ) : (
+            ) : carryOver.length > 0 || needsDate.length > 0 ? <></> : (
               <View style={styles.empty}>
                 <View style={styles.emptyMark}><Feather name="check-square" size={26} color={colors.accent} /></View>
                 <Text style={styles.emptyTitle}>No tasks yet</Text>
@@ -416,6 +619,50 @@ function TaskRow({
   );
 }
 
+function shortTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function tomorrow(now: Date): Date {
+  const next = new Date(now);
+  next.setDate(next.getDate() + 1);
+  next.setHours(0, 0, 0, 0);
+  return next;
+}
+
+function PickNewDate({ label, onSave, minimumDate }: { label: string; onSave: (date: Date) => void; minimumDate: Date }) {
+  const [date, setDate] = useState(() => {
+    const next = new Date(minimumDate);
+    next.setHours(18, 0, 0, 0);
+    return next;
+  });
+  return (
+    <View style={styles.pickDateRow}>
+      <Text style={styles.pickDateLabel}>{label}</Text>
+      <DeadlinePicker value={date} onChange={setDate} minimumDate={minimumDate} />
+      <Button label="Save date" variant="secondary" onPress={() => onSave(date)} style={styles.saveDateButton} />
+    </View>
+  );
+}
+
+function urgencyColor(kind: ReturnType<typeof blockUrgency>["kind"]): string {
+  if (kind === "overdue") return colors.bad;
+  if (kind === "soon") return colors.warn;
+  if (kind === "now") return colors.good;
+  return colors.text3;
+}
+
+function themeAccent(themeId: string): string {
+  const config = themes as Record<string, { meta?: { palette?: unknown[] } }>;
+  const palette = config[themeId]?.meta?.palette;
+  if (!palette) return colors.accent;
+  for (let i = palette.length - 1; i >= 0; i -= 1) {
+    const color = palette[i];
+    if (typeof color === "string" && /^#[\da-f]{6}$/i.test(color)) return color;
+  }
+  return colors.accent;
+}
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.xl, paddingVertical: space.sm },
@@ -427,6 +674,37 @@ const styles = StyleSheet.create({
   avatarText: { color: colors.accentInk, fontWeight: "700", fontSize: font.size.sm },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   list: { paddingHorizontal: space.xl, paddingBottom: space.xxl * 2, flexGrow: 1 },
+  timeline: { gap: space.sm + 2, marginBottom: space.lg, padding: space.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  surfaceSection: { gap: space.sm, marginBottom: space.lg },
+  surfaceHeading: { flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.xs },
+  surfaceTitle: { color: colors.text, fontSize: font.size.lg, fontWeight: "700" },
+  surfaceHint: { color: colors.text3, fontSize: font.size.xs },
+  surfaceCard: { gap: space.sm, padding: space.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  countPill: { minWidth: 26, height: 26, paddingHorizontal: space.xs, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.elevated, alignItems: "center", justifyContent: "center" },
+  countPillText: { color: colors.text2, fontSize: font.size.xs, fontWeight: "700" },
+  surfaceTaskTop: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  surfaceTaskTitle: { color: colors.text, fontSize: font.size.md, fontWeight: "600" },
+  keepTodayButton: { borderWidth: 1, borderColor: "rgba(143,191,138,0.3)", backgroundColor: "rgba(143,191,138,0.08)", borderRadius: radius.pill, paddingHorizontal: space.sm, paddingVertical: 5 },
+  keepTodayText: { color: colors.good, fontSize: font.size.xs, fontWeight: "600" },
+  pickDateRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm },
+  pickDateLabel: { color: colors.text2, fontSize: font.size.xs, fontWeight: "600" },
+  saveDateButton: { minHeight: 40, paddingHorizontal: space.md },
+  timelineHead: { flexDirection: "row", alignItems: "center", paddingHorizontal: space.xs, paddingBottom: space.xs },
+  timelineTitle: { color: colors.text, fontSize: font.size.lg, fontWeight: "700" },
+  timelineSub: { color: colors.text3, fontSize: font.size.xs, marginTop: 2 },
+  blockCard: { gap: space.sm, padding: space.md, borderWidth: 1, borderRadius: radius.md },
+  blockTop: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  blockTime: { color: colors.text2, fontSize: font.size.sm, fontWeight: "600", ...font.tabular },
+  urgencyPill: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: space.sm, paddingVertical: 3 },
+  urgencyText: { fontSize: font.size.xs, fontWeight: "700" },
+  blockEmpty: { color: colors.text3, fontSize: font.size.xs },
+  blockTask: { flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.sm, borderRadius: radius.sm },
+  blockTaskCurrent: { backgroundColor: colors.accentSoft },
+  blockTaskLink: { flex: 1, minWidth: 0, gap: 2 },
+  blockTaskTitle: { color: colors.text, fontSize: font.size.sm, fontWeight: "600" },
+  blockTaskMeta: { color: colors.text3, fontSize: font.size.xs },
+  doNow: { borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.elevated, borderRadius: radius.sm, paddingHorizontal: space.sm, paddingVertical: 6 },
+  doNowText: { color: colors.text2, fontSize: font.size.xs, fontWeight: "600" },
   titleRow: { flexDirection: "row", alignItems: "flex-end", gap: space.sm, paddingTop: space.lg, paddingBottom: space.xl },
   title: { color: colors.text, fontSize: font.size.xxl, fontWeight: "700", letterSpacing: -0.6 },
   sub: { color: colors.text2, fontSize: font.size.sm, marginTop: 2, ...font.tabular },

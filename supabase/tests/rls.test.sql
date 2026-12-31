@@ -64,12 +64,80 @@ do $$ begin
   end;
 end $$;
 
+-- ---- Jarvis: blocks, block_tasks, pomodoro, weekly flags ----
+select public.create_task_with_steps('Weekly main thing', now(), now() + interval '3 days', 'bonsai',
+  '[{"label":"a"},{"label":"b"}]'::jsonb, false, true, 45) as weekly_task \gset
+
+select public.create_task_with_steps('Mini task', now(), now() + interval '1 day', 'constellation',
+  '[{"label":"step"}]'::jsonb, true, false, null) as mini_task \gset
+
+select public.create_block_with_tasks(
+  (now() at time zone 'utc')::date,
+  now(),
+  now() + interval '2 hours',
+  0,
+  array[:'weekly_task', :'mini_task']::uuid[]
+) as block_id \gset
+
+do $$ begin
+  assert (select count(*) from public.blocks) = 1, 'block created';
+  assert (select count(*) from public.block_tasks) = 2, 'block tasks attached';
+  assert (select order_index from public.block_tasks where task_id = (select id from public.tasks where title = 'Mini task')) = 1, 'task order kept';
+  assert (select deadline_tbd from public.tasks where title = 'Mini task') = true, 'deadline_tbd flag';
+  assert (select is_weekly_main from public.tasks where title = 'Weekly main thing') = true, 'is_weekly_main flag';
+  assert (select estimate_minutes from public.tasks where title = 'Weekly main thing') = 45, 'estimate kept';
+end $$;
+
+select public.set_block_current_task(:'block_id', :'mini_task');
+do $$ begin
+  assert (select current_task_id from public.blocks) = (select id from public.tasks where title = 'Mini task'), 'current task set';
+end $$;
+
+insert into public.pomodoro_sessions (task_id, block_id, target_end_at, duration_seconds)
+values ((select id from public.tasks where title = 'Mini task'), (select id from public.blocks), now() + interval '25 minutes', 1500);
+do $$ begin
+  assert (select count(*) from public.pomodoro_sessions) = 1, 'pomodoro session';
+  assert (select phase from public.pomodoro_sessions) = 'focus', 'default phase';
+end $$;
+
+-- Finishing a focus session advances only the first undone step, once.
+insert into public.pomodoro_sessions (task_id, target_end_at, duration_seconds)
+values (:'weekly_task', now() - interval '1 minute', 1)
+returning id as completed_focus_id \gset
+do $$
+declare
+  session_id uuid;
+  completed_id uuid;
+  next_id uuid;
+  repeated_completed_id uuid;
+  repeated_next_id uuid;
+  v_task_id uuid;
+begin
+  select t.id into v_task_id from public.tasks t where t.title = 'Weekly main thing';
+  select p.id into session_id from public.pomodoro_sessions p where p.task_id = v_task_id and p.duration_seconds = 1;
+  assert session_id is not null, 'test focus session exists';
+  select completed_step_id, next_step_id into completed_id, next_id
+    from public.finish_pomodoro_and_advance(session_id);
+  assert (select done from public.steps where id = completed_id) = true, 'pomodoro completes the first undone step';
+  assert (select label from public.steps where id = completed_id) = 'a', 'pomodoro advances in step order';
+  assert (select label from public.steps where id = next_id) = 'b', 'pomodoro returns the next undone step';
+  assert (select completed_step_id from public.pomodoro_sessions where id = session_id) = completed_id, 'completed step is recorded on the session';
+  select completed_step_id, next_step_id into repeated_completed_id, repeated_next_id
+    from public.finish_pomodoro_and_advance(session_id);
+  assert (select count(*) from public.steps s where s.task_id = v_task_id and s.done) = 1, 'retrying finish does not advance a second step';
+  assert repeated_completed_id = completed_id, 'retry returns the original completed step';
+end $$;
+
+-- blocks stay user-scoped: Bob sees none of this and cannot attach to Alice's block
 -- ---- as Bob ----
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$ begin
   assert (select count(*) from public.tasks) = 0, 'bob cannot see alice''s tasks';
   assert (select count(*) from public.steps) = 0, 'bob cannot see alice''s steps';
   assert (select count(*) from public.profiles) = 1, 'bob sees only his profile';
+  assert (select count(*) from public.blocks) = 0, 'bob cannot see alice''s blocks';
+  assert (select count(*) from public.block_tasks) = 0, 'bob cannot see alice''s block tasks';
+  assert (select count(*) from public.pomodoro_sessions) = 0, 'bob cannot see alice''s pomodoros';
 end $$;
 
 -- Bob cannot write into Alice's task, nor take ownership of rows
@@ -92,13 +160,19 @@ begin
   exception when insufficient_privilege then null;
   end;
   perform public.reorder_steps(alice_task, array[]::uuid[]);
+  begin
+    perform public.create_block_with_tasks((now() at time zone 'utc')::date, now(), now() + interval '1 hour', 0, array[alice_task]::uuid[]);
+    raise exception 'bob created a block in alice''s data';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 reset role;
 do $$ begin
-  assert (select count(*) from public.tasks) = 1, 'alice''s task survived bob';
-  assert (select count(*) from public.steps where done) = 2, 'bob changed nothing';
+  assert (select count(*) from public.tasks) = 3, 'alice''s tasks survived bob';
+  assert (select count(*) from public.steps where done) = 3, 'bob changed nothing';
   assert (select count(*) from public.steps where label = 'sneaky') = 0, 'no sneaky step';
+  assert (select count(*) from public.blocks) = 1, 'no extra block created';
 end $$;
 
 -- anonymous users see nothing and cannot call RPCs
@@ -111,6 +185,21 @@ do $$ begin
   begin
     perform public.create_task_with_steps('x', now(), now() + interval '1 day', 'bonsai', '[{"label":"a"}]'::jsonb);
     raise exception 'anon called rpc';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.create_block_with_tasks((now() at time zone 'utc')::date, now(), now() + interval '1 hour', 0, array[]::uuid[]);
+    raise exception 'anon called create_block_with_tasks';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.set_block_current_task(gen_random_uuid(), gen_random_uuid());
+    raise exception 'anon called set_block_current_task';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.finish_pomodoro_and_advance(gen_random_uuid());
+    raise exception 'anon called finish_pomodoro_and_advance';
   exception when insufficient_privilege then null;
   end;
 end $$;

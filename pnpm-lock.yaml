@@ -20,6 +20,9 @@ importers:
       '@do-it/data':
         specifier: workspace:*
         version: link:../../packages/data
+      '@do-it/planner':
+        specifier: workspace:*
+        version: link:../../packages/planner
       '@do-it/scene-core':
         specifier: workspace:*
         version: link:../../packages/scene-core
@@ -108,6 +111,9 @@ importers:
       '@do-it/data':
         specifier: workspace:*
         version: link:../../packages/data
+      '@do-it/planner':
+        specifier: workspace:*
+        version: link:../../packages/planner
       '@do-it/scene-core':
         specifier: workspace:*
         version: link:../../packages/scene-core
@@ -175,6 +181,25 @@ importers:
       '@supabase/supabase-js':
         specifier: ^2.58.0
         version: 2.120.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22
+        version: 22.20.8
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@22.20.8)(jsdom@27.4.0)(vite@8.4.2(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15))
+
+  packages/planner:
+    dependencies:
+      '@do-it/data':
+        specifier: workspace:*
+        version: link:../data
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^22

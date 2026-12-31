@@ -34,6 +34,11 @@ export function useSteps(client: DoItClient, taskId: string, initial: Step[], on
       });
   }, [client, onError]);
 
+  const syncDone = useCallback((id: string) => {
+    bump(id);
+    patch(id, { done: true, completedAt: new Date().toISOString() });
+  }, []);
+
   const rename = useCallback((id: string, label: string) => {
     const before = stepsRef.current.find((s) => s.id === id);
     const next = label.trim();
@@ -91,5 +96,5 @@ export function useSteps(client: DoItClient, taskId: string, initial: Step[], on
     });
   }, [client, taskId, onError]);
 
-  return { steps, toggle, rename, add, remove, move };
+  return { steps, toggle, syncDone, rename, add, remove, move };
 }

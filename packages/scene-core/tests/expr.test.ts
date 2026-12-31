@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkExpr, checkInterpolated, evalExpr, interp, num, MAX_EXPR_DEPTH } from "../src/expr";
 import { validateTheme } from "../src/validate";
@@ -123,7 +124,7 @@ describe("expression evaluator", () => {
   });
 
   it("engine source never uses eval / new Function / string timers", () => {
-    const dir = new URL("../src", import.meta.url).pathname;
+    const dir = fileURLToPath(new URL("../src", import.meta.url));
     for (const f of readdirSync(dir).filter((x) => /\.(ts|tsx)$/.test(x))) {
       const code = readFileSync(`${dir}/${f}`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
       expect(code, f).not.toMatch(/\beval\s*\(/);

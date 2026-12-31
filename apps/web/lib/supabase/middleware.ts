@@ -3,7 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import type { Database } from "@do-it/data";
 import { supabaseEnv } from "./env";
 
-const PROTECTED = [/^\/tasks(\/|$)/, /^\/account(\/|$)/];
+const PROTECTED = [/^\/today(\/|$)/, /^\/tasks(\/|$)/, /^\/account(\/|$)/];
 
 /** Refreshes the auth session cookie on every matched request and guards protected routes. */
 export async function updateSession(request: NextRequest) {

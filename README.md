@@ -4,7 +4,7 @@ Do-It is a productivity app where each task shows an animated scene that advance
 
 ```
 apps/
-  web/                  Next.js app: /tasks (signed in), /sign-in, /demo, /embed and /embed/wallpaper (for the app's WebViews), and the web renderer
+  web/                  Next.js app: /tasks (signed in), /today (Jarvis daily plan), /sign-in, /demo, /embed and /embed/wallpaper (for the app's WebViews), and the web renderer
     lib/scene-renderer/   React + SVG + GSAP + canvas: draws and animates what scene-core computes
     lib/supabase/         @supabase/ssr clients + middleware (session refresh, protected routes)
   mobile/               Expo app (Expo Router; Expo Go or the APK from GitHub Releases): sign-in, tasks, create, task detail, wallpaper   (see apps/mobile/README.md)
@@ -13,7 +13,8 @@ apps/
 packages/
   scene-core/           platform-independent engine logic (TypeScript + Zod only), shared by web and mobile
   themes/               theme configs (bonsai, night-skyline, potion-jar, constellation) + check:themes
-  data/                 typed Supabase data access (tasks, steps, profiles), shared by web and mobile
+  data/                 typed Supabase data access (tasks, steps, profiles, blocks, pomodoros), shared by web and mobile
+  planner/              Jarvis planning rules (weekly intake → daily blocks), pure heuristics, shared by web and mobile
 supabase/
   migrations/           SQL schema with RLS, triggers and RPCs   (see supabase/README.md)
 ```
@@ -72,3 +73,23 @@ pnpm gen:themes     # re-generates the demo theme JSON from packages/themes/scri
 - **Engine, ThemeConfig reference, limits and the AI authoring guide:** [`packages/scene-core/README.md`](packages/scene-core/README.md)
 - **Themes:** [`packages/themes/README.md`](packages/themes/README.md)
 - **Data access:** [`packages/data/README.md`](packages/data/README.md) · **Database:** [`supabase/README.md`](supabase/README.md)
+
+## Jarvis planning (the "Do It For Me" layer)
+
+Jarvis is Do-It's built-in planner: the app does the scheduling thinking and the user just answers questions and picks a block count. This is the **Phase 1 foundation** — schema, data access, planner service and a minimal web slice. Screens (block UI, timeline, Pomodoro UI, weekly intake UI on web *and* mobile) are later phases.
+
+### The flow
+
+1. **Weekly intake** — structured questions (what's on this week, hard deadlines, fixed appointments, TBA items). The `WeeklyIntakeParser` produces a short weekly main-things list, stored as tasks with `is_weekly_main`.
+2. **Daily planning ("Jarvis service")** — `@do-it/planner` computes what's left from the week, folds in carry-over, orders by deadline/slip/weekly-order, estimates work from steps (`estimate_minutes` wins, else steps × 15'), suggests a block count with a one-line reason, and produces **blocks**: time slots on a date holding mini-tasks.
+3. **Follow the plan in the app** — blocks are persisted (`blocks` + `block_tasks`), each block carries a `current_task_id` ("Do this now"), and tasks keep their normal steps/scenes/progress.
+4. **TBD deadlines** — items added without a date get `deadline_tbd`, still schedulable into a block, and surfaced as a "needs a date" nag in the day plan. **Pomodoro** sessions (focus/break, 25/5 default, configurable) are logged to `pomodoro_sessions`.
+5. **Carry-over** — unfinished tasks from past blocks are flagged by `getUnfinishedFromPreviousDays`; the app asks "tomorrow, or another day?" instead of silently dropping them.
+
+### The thinking is rule-based (documented decision)
+
+Pure heuristics, behind `DailyPlanner` / `WeeklyIntakeParser` interfaces so an LLM-backed implementation can swap in later without touching callers, the schema, or the UI. Details and swap points: [`packages/planner/README.md`](packages/planner/README.md).
+
+### Commands (`pnpm`)
+
+Jarvis-specific: `pnpm --filter @do-it/data test` (blocks/pomodoros/RLS queries) and `pnpm --filter @do-it/planner test` (scheduling rules). `pnpm test` and `pnpm typecheck` cover everything.
